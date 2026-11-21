@@ -1,0 +1,202 @@
+/*
+ * Crate API server. Wraps the read-only `music-data` package (which needs
+ * Node's `node:sqlite`) and proxies Deezer preview lookups, since Deezer does
+ * not allow browser calls. The Vite dev server forwards `/api` here.
+ *
+ * Every catalogue route returns a `Bundle`: tracks plus the artists they
+ * reference, so the client cache never holds a track without its artist.
+ */
+import express, { type Request, type Response } from 'express';
+import { DatabaseSync } from 'node:sqlite';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MusicData } from 'music-data';
+
+/* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
+const PORT = Number(process.env.API_PORT ?? 8787);
+const BUNDLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'music_data', 'api_bundle');
+
+const md = new MusicData(BUNDLE);
+/* Extra read-only queries the package does not offer (track lookup and search). */
+const db = new DatabaseSync(join(BUNDLE, 'music.db'), { readOnly: true });
+
+/* ------------------------------------------------------------------ shapes */
+
+interface ArtistDTO {
+  id: string;
+  name: string;
+  genres: string[];
+}
+
+interface TrackDTO {
+  id: string;
+  title: string;
+  artistId: string;
+  /** Full-song length in seconds (0 when unknown). */
+  dur: number;
+  hasPreview: boolean;
+}
+
+interface Bundle {
+  artists: ArtistDTO[];
+  tracks: TrackDTO[];
+}
+
+interface TrackRow {
+  id: number;
+  title: string;
+  artist_mbid: string;
+  duration_ms: number | null;
+  has_preview: number;
+}
+
+const TRACK_COLS = 't.id, t.title, t.artist_mbid, t.duration_ms, t.has_preview';
+
+const toTrack = (r: TrackRow): TrackDTO => ({
+  id: String(r.id),
+  title: r.title,
+  artistId: r.artist_mbid,
+  dur: r.duration_ms ? Math.round(r.duration_ms / 1000) : 0,
+  hasPreview: !!r.has_preview,
+});
+
+function artistDTO(mbid: string): ArtistDTO | null {
+  const a = md.getArtist(mbid);
+  return a ? { id: a.mbid, name: a.name, genres: a.genres.slice(0, 5).map((g) => g.genre) } : null;
+}
+
+/** Tracks plus every artist they reference (and any extra artist ids). */
+function bundle(rows: TrackRow[], extraArtists: string[] = []): Bundle {
+  const tracks = rows.map(toTrack);
+  const ids = [...new Set([...extraArtists, ...tracks.map((t) => t.artistId)])];
+  return { artists: ids.map(artistDTO).filter((a): a is ArtistDTO => a !== null), tracks };
+}
+
+function rows(sql: string, ...params: (string | number)[]): TrackRow[] {
+  return db.prepare(sql).all(...params) as unknown as TrackRow[];
+}
+
+/** Comma-separated query param -> trimmed, de-duplicated, capped list. */
+function list(v: unknown, cap = 200): string[] {
+  if (typeof v !== 'string') return [];
+  return [...new Set(v.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, cap);
+}
+
+function int(v: unknown, def: number, max: number): number {
+  const n = Number.parseInt(String(v ?? ''), 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : def;
+}
+
+/** Escape LIKE wildcards so user input is matched literally. */
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/* ------------------------------------------------------------------ routes */
+
+const app = express();
+
+const route = (fn: (req: Request, res: Response) => unknown) => async (req: Request, res: Response) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'internal error' });
+  }
+};
+
+/** Popular catalogued artists that have previews, with a few playable tracks each. */
+app.get('/api/seed', route((req, res) => {
+  const n = int(req.query.artists, 12, 40);
+  const per = int(req.query.per, 2, 5);
+  const artists = db
+    .prepare(
+      `SELECT a.mbid FROM artists a
+       WHERE a.in_catalog = 1
+         AND EXISTS (SELECT 1 FROM tracks t WHERE t.artist_mbid = a.mbid AND t.has_preview = 1)
+       ORDER BY a.popularity DESC LIMIT ?`,
+    )
+    .all(n) as { mbid: string }[];
+  const tracks = artists.flatMap((a) =>
+    rows(
+      `SELECT ${TRACK_COLS} FROM tracks t WHERE t.artist_mbid = ? AND t.has_preview = 1
+       ORDER BY t.release_date IS NULL, t.release_date, t.id LIMIT ?`,
+      a.mbid, per,
+    ),
+  );
+  res.json(bundle(tracks, artists.map((a) => a.mbid)));
+}));
+
+app.get('/api/artists', route((req, res) => {
+  res.json(bundle([], list(req.query.ids)));
+}));
+
+app.get('/api/artists/:mbid/tracks', route((req, res) => {
+  const tracks = md.getArtistTracks(req.params.mbid).map((t) => ({
+    id: t.id, title: t.title, artist_mbid: t.artist_mbid, duration_ms: t.duration_ms, has_preview: t.has_preview ? 1 : 0,
+  }));
+  // Playable songs first, keeping release order within each group.
+  tracks.sort((a, b) => b.has_preview - a.has_preview);
+  res.json(bundle(tracks, [req.params.mbid]));
+}));
+
+app.get('/api/tracks', route((req, res) => {
+  const ids = list(req.query.ids).map(Number).filter(Number.isInteger);
+  if (!ids.length) return res.json({ artists: [], tracks: [] });
+  res.json(bundle(rows(`SELECT ${TRACK_COLS} FROM tracks t WHERE t.id IN (${ids.map(() => '?').join(',')})`, ...ids)));
+}));
+
+/** Most common genres among catalogued artists, for the recommendation chips. */
+app.get('/api/genres', route((req, res) => {
+  res.json(md.listGenres().slice(0, int(req.query.limit, 24, 200)).map((g) => g.genre));
+}));
+
+/**
+ * A random pool of playable tracks for the placeholder recommender, optionally
+ * restricted to one genre. The real recommender will replace this.
+ */
+app.get('/api/pool', route((req, res) => {
+  const limit = int(req.query.limit, 150, 500);
+  const genre = typeof req.query.genre === 'string' && req.query.genre !== 'Any' ? req.query.genre.toLowerCase() : null;
+  const tracks = genre
+    ? rows(
+        `SELECT ${TRACK_COLS} FROM tracks t
+         JOIN artists a ON a.mbid = t.artist_mbid AND a.in_catalog = 1
+         WHERE t.has_preview = 1 AND EXISTS (SELECT 1 FROM genres g WHERE g.artist_mbid = a.mbid AND g.genre = ?)
+         ORDER BY RANDOM() LIMIT ?`,
+        genre, limit,
+      )
+    : rows(
+        `SELECT ${TRACK_COLS} FROM tracks t
+         JOIN artists a ON a.mbid = t.artist_mbid AND a.in_catalog = 1
+         WHERE t.has_preview = 1 ORDER BY RANDOM() LIMIT ?`,
+        limit,
+      );
+  res.json(bundle(tracks));
+}));
+
+app.get('/api/search', route((req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!q) return res.json({ artists: [], tracks: [], artistIds: [] });
+  const limit = int(req.query.limit, 12, 50);
+  const artistIds = md.searchArtists(q, limit, false).map((r) => r.mbid);
+  const tracks = rows(
+    `SELECT ${TRACK_COLS} FROM tracks t
+     JOIN artists a ON a.mbid = t.artist_mbid AND a.in_catalog = 1
+     WHERE t.title LIKE ? ESCAPE '\\'
+     ORDER BY t.has_preview DESC, a.popularity DESC LIMIT ?`,
+    `%${likeEscape(q)}%`, limit,
+  );
+  // artistIds keeps the search ranking; `artists` also includes track artists.
+  res.json({ ...bundle(tracks, artistIds), artistIds });
+}));
+
+/** A fresh 30s Deezer preview URL (the package caches it for 10 minutes). */
+app.get('/api/preview/:id', route(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'bad track id' });
+  res.json({ url: await md.getPreviewUrl(id) });
+}));
+
+app.listen(PORT, () => {
+  const info = md.datasetInfo();
+  console.log(`Crate API on http://localhost:${PORT} (${info.catalog_artists} artists, ${info.tracks} tracks)`);
+});
