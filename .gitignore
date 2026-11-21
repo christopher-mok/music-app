@@ -10,6 +10,9 @@ AGENT.md
 # OpenAI Codex
 .codex/
 
+# Claude Code
+.claude/
+
 # Cursor
 .cursor/
 .cursorrules
@@ -60,6 +63,17 @@ GEMINI.md
 # Build output and dependencies
 node_modules/
 dist/
+
+# Local implementation plan
+/docs/plan-real-catalog-and-previews.md
+
+# Local environment overrides (keep example files shareable)
+.env
+.env.*
+!.env.example
+
+# Runtime logs
+*.log
 
 # macOS
 .DS_Store
