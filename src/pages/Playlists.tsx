@@ -1,7 +1,7 @@
 import { SongRow } from '../components/SongRow';
-import { TRACKS } from '../data/catalog';
+import { trackOf } from '../data/catalog';
 import { plural } from '../lib/util';
-import { go, openNewPlaylist, openPlaylist, openRenamePlaylist, playTrack, useCrate } from '../state/crate';
+import { go, openNewPlaylist, openPlaylist, openRenamePlaylist, playAll, useCrate } from '../state/crate';
 
 export function Playlists() {
   const { playlists } = useCrate();
@@ -39,7 +39,7 @@ export function PlaylistDetail() {
   const { playlists, openPl } = useCrate();
   const playlist = playlists.find((p) => p.id === openPl);
   if (!playlist) return <p className="muted">That playlist no longer exists.</p>;
-  const minutes = Math.round(playlist.ids.reduce((n, id) => n + TRACKS[id].dur, 0) / 60);
+  const minutes = Math.round(playlist.ids.reduce((n, id) => n + trackOf(id).dur, 0) / 60);
 
   return (
     <>
@@ -53,7 +53,7 @@ export function PlaylistDetail() {
             {plural(playlist.ids.length, 'song')} · {minutes} min
           </span>
           <div className="actions">
-            <button className="btn btn-primary" disabled={!playlist.ids.length} onClick={() => playTrack(playlist.ids[0], playlist.ids)}>
+            <button className="btn btn-primary" disabled={!playlist.ids.length} onClick={() => playAll(playlist.ids)}>
               Play all
             </button>
             <button className="btn btn-outline" onClick={() => openRenamePlaylist(playlist.id)}>

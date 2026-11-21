@@ -1,4 +1,4 @@
-import { ARTISTS } from '../data/catalog';
+import { artistOf } from '../data/catalog';
 import { score } from '../lib/elo';
 import { openArtist, openRank, useCrate } from '../state/crate';
 import { Avatar } from './Cover';
@@ -13,7 +13,7 @@ interface Props {
 
 export function ArtistRow({ id, rank, action = true }: Props) {
   const { artistElo, hl } = useCrate();
-  const artist = ARTISTS[id];
+  const artist = artistOf(id);
   const ranked = id in artistElo;
   const moved = rank !== undefined && hl?.kind === 'artists' && hl.id === id;
   const label = ranked ? 'Re-rank' : 'Rank';

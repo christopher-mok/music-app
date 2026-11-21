@@ -1,9 +1,10 @@
 import { Cover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
-import { ARTISTS, GENRES, TRACKS } from '../data/catalog';
+import { artistOf, trackOf } from '../data/catalog';
 import {
   openRank,
   openSongMenu,
+  playAll,
   playTrack,
   reopenRec,
   runRec,
@@ -15,12 +16,13 @@ import {
 } from '../state/crate';
 
 export function Recommendations() {
-  const { recMode, genre, prompt, recs, songElo } = useCrate();
+  const { recMode, genre, prompt, recs, songElo, genres, recBusy } = useCrate();
   const songMode = recMode === 'song';
   const latest = recs[0];
   const button = songMode
     ? latest?.type === 'song' ? 'Spin again' : 'Spin a song'
     : latest?.type === 'pl' ? 'Regenerate' : 'Generate playlist';
+  const label = (g: string) => g.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
   return (
     <>
@@ -38,9 +40,9 @@ export function Recommendations() {
 
         {songMode && (
           <div className="chips">
-            {['Any', ...GENRES].map((g) => (
+            {['Any', ...genres].map((g) => (
               <button key={g} className="chip" aria-pressed={genre === g} onClick={() => setGenre(g)}>
-                {g}
+                {label(g)}
               </button>
             ))}
           </div>
@@ -53,13 +55,13 @@ export function Recommendations() {
               id="rec-prompt"
               type="text"
               value={prompt}
-              placeholder={songMode ? 'rainy night, cozy morning, workout' : 'late drive home after a long shift'}
+              placeholder={songMode ? 'love, night, dance, a word from a title' : 'indie rock and soul for a long drive'}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && runRec()}
             />
           </div>
-          <button className="btn btn-primary btn-large" onClick={runRec}>
-            {button}
+          <button className="btn btn-primary btn-large" onClick={runRec} disabled={recBusy}>
+            {recBusy ? 'Picking…' : button}
           </button>
         </div>
       </section>
@@ -69,9 +71,9 @@ export function Recommendations() {
           <div className="feature">
             <Cover trackId={latest.id} size={88} radius={14} />
             <div className="row-text">
-              <span className="feature-title is-large">{TRACKS[latest.id].title}</span>
+              <span className="feature-title is-large">{trackOf(latest.id).title}</span>
               <span className="muted">
-                {ARTISTS[TRACKS[latest.id].artistId].name} · {ARTISTS[TRACKS[latest.id].artistId].genre}
+                {artistOf(trackOf(latest.id).artistId).name} · {artistOf(trackOf(latest.id).artistId).genre}
               </span>
               <span className="muted small">{latest.reason}</span>
             </div>
@@ -97,7 +99,7 @@ export function Recommendations() {
             <span className="muted small">{latest.note}</span>
           </div>
           <div className="actions">
-            <button className="btn btn-dark" onClick={() => playTrack(latest.ids[0], latest.ids)}>
+            <button className="btn btn-dark" onClick={() => playAll(latest.ids)}>
               Play all
             </button>
             <button className="btn btn-outline" onClick={saveRec}>
@@ -118,9 +120,9 @@ export function Recommendations() {
           {recs.slice(1).map((r, i) => (
             <button key={i} className="row history-row" onClick={() => reopenRec(i + 1)}>
               <span className="row-text">
-                <span className="row-title">{r.type === 'song' ? TRACKS[r.id].title : r.name}</span>
+                <span className="row-title">{r.type === 'song' ? trackOf(r.id).title : r.name}</span>
                 <span className="row-sub">
-                  {r.type === 'song' ? `Song · ${ARTISTS[TRACKS[r.id].artistId].name}` : `Playlist · ${r.ids.length} songs`}
+                  {r.type === 'song' ? `Song · ${artistOf(trackOf(r.id).artistId).name}` : `Playlist · ${r.ids.length} songs`}
                 </span>
               </span>
               <span className="history-open">Open</span>

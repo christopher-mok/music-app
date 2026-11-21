@@ -1,32 +1,29 @@
 export type Kind = 'songs' | 'artists';
 
 export interface Artist {
+  /** MusicBrainz id. */
   id: string;
   name: string;
+  /** Top genre, for display ('' when unknown). */
   genre: string;
-  /** Cover / avatar colour. */
+  /** Up to five genres, strongest first; used by search and recommendations. */
+  genres: string[];
+  /** Cover / avatar colour, derived from the id. */
   color: string;
   /** Lighter companion colour used for the cover shape. */
   tint: string;
-  /* Parameters for the placeholder synth loop (see lib/audio.ts). */
-  bpm: number;
-  wave: OscillatorType;
-  minor: boolean;
-  pat: number[];
 }
 
 export interface Track {
+  /** Bundle track id, as a string. */
   id: string;
   title: string;
   artistId: string;
-  /** Duration in seconds. */
+  /** Full-song duration in seconds (0 when unknown). Previews are 30s. */
   dur: number;
-  /** Mood / context tags used by search and recommendations. */
-  tags: string[];
-  /* Placeholder synth loop parameters. */
-  root: number;
-  prog: number[];
-  /** Index in the catalogue, used to vary cover art. */
+  /** Whether a Deezer preview exists, so the song can be played. */
+  hasPreview: boolean;
+  /** Used to vary cover art. */
   n: number;
 }
 

@@ -1,22 +1,24 @@
 import {
-  ARTISTS,
-  INITIAL_ARTIST_ELO,
-  INITIAL_PLAYLISTS,
-  INITIAL_SONG_ELO,
   PLAYLIST_COLORS,
-  TRACKS,
-  TRACK_IDS,
+  artistOf,
+  catalogStore,
+  isPlayable,
+  loadGenres,
+  loadPool,
+  loadSeed,
+  markUnplayable,
+  trackOf,
 } from '../data/catalog';
-import { Synth } from '../lib/audio';
 import { PLACEMENT_ROUNDS, applyResult, pickPair } from '../lib/elo';
+import { PreviewSource, type AudioSource } from '../lib/player';
 import { generatePlaylist, spinSong } from '../lib/recommend';
 import { rand } from '../lib/util';
 import type { Duel, Elo, Kind, Modal, Playlist, Rec, Screen } from '../types';
 import { createStore, useStore } from './store';
 
 /*
- * App state and every action that changes it. Nothing here is persisted:
- * a reload returns to the placeholder data in data/catalog.ts.
+ * App state and every action that changes it. Nothing here is persisted yet:
+ * a reload starts again from the seed fetched in `init()`.
  */
 
 interface Focus {
@@ -65,7 +67,21 @@ export interface State {
   focus: Focus | null;
   note: string;
   undo: UndoSnapshot | null;
+  /* startup */
+  /** True once the seed has loaded. */
+  ready: boolean;
+  /** Set when the API server cannot be reached. */
+  loadError: string;
+  /** Songs from the seed, used by Home for "left to rank". */
+  library: string[];
+  /** Artists from the seed, used by Home's discover grid. */
+  discover: string[];
+  /** Short message shown in the player, e.g. a skipped song. */
+  toast: string;
   /* recommendations */
+  /** Genre chips (lower-case, as stored in the catalogue). */
+  genres: string[];
+  recBusy: boolean;
   recMode: 'song' | 'pl';
   genre: string;
   prompt: string;
@@ -77,18 +93,18 @@ export interface State {
 
 const initial: State = {
   screen: 'home',
-  openPl: 'p1',
-  artistId: 'a1',
+  openPl: '',
+  artistId: '',
   searching: false,
   q: '',
-  cur: 't1',
-  queue: [...TRACK_IDS],
+  cur: '',
+  queue: [],
   playing: false,
   vol: 0.7,
   shuffle: false,
   repeat: true,
-  songElo: INITIAL_SONG_ELO,
-  artistElo: INITIAL_ARTIST_ELO,
+  songElo: {},
+  artistElo: {},
   comps: 0,
   hl: null,
   rateTab: 'songs',
@@ -97,25 +113,86 @@ const initial: State = {
   focus: null,
   note: '',
   undo: null,
+  ready: false,
+  loadError: '',
+  library: [],
+  discover: [],
+  toast: '',
+  genres: [],
+  recBusy: false,
   recMode: 'song',
   genre: 'Any',
   prompt: '',
   recs: [],
-  playlists: INITIAL_PLAYLISTS,
+  playlists: [],
   plCount: 0,
 };
 
 export const store = createStore<State>(initial);
 /** Playback position, kept separate so the 5x-a-second tick only re-renders the player. */
-export const posStore = createStore({ pos: 0 });
+export const posStore = createStore({ pos: 0, len: 30 });
 
-export const useCrate = () => useStore(store, (s) => s);
+/** The whole app state; also re-renders when the catalogue cache fills in. */
+export const useCrate = () => {
+  useStore(catalogStore, (c) => c.v);
+  return useStore(store, (s) => s);
+};
 export const usePos = () => useStore(posStore, (s) => s.pos);
+export const useLen = () => useStore(posStore, (s) => s.len);
 
 const { get, set } = store;
 
 export const eloKey = (kind: Kind): EloKey => (kind === 'songs' ? 'songElo' : 'artistElo');
-export const labelOf = (kind: Kind, id: string) => (kind === 'songs' ? TRACKS[id].title : ARTISTS[id].name);
+export const labelOf = (kind: Kind, id: string) => (kind === 'songs' ? trackOf(id).title : artistOf(id).name);
+
+/* ------------------------------------------------------------------- startup */
+
+/** Seed value for the n-th starting item: a gentle slope from 1700 down. */
+const seedElo = (ids: string[]) => Object.fromEntries(ids.map((id, i) => [id, 1700 - i * 30]));
+
+/**
+ * Load the starting state from the API: popular real artists and their
+ * playable songs. Part of it arrives pre-ranked so the ranking pages and
+ * matchups have something to work with.
+ */
+export async function init(attempt = 0): Promise<void> {
+  try {
+    const [{ artistIds, trackIds }, genres] = await Promise.all([loadSeed(), loadGenres()]);
+    const half = Math.ceil(trackIds.length / 2);
+    set({
+      ready: true,
+      loadError: '',
+      library: trackIds,
+      discover: artistIds,
+      genres,
+      songElo: seedElo(trackIds.filter((_, i) => i % 2 === 0).slice(0, 10)),
+      artistElo: seedElo(artistIds.slice(0, 6)),
+      cur: trackIds[0] ?? '',
+      queue: trackIds,
+      playlists: [
+        { id: 'p1', name: 'Starter crate', desc: 'Well-known songs to rank first.', ids: trackIds.slice(0, half), color: PLAYLIST_COLORS[0] },
+        { id: 'p2', name: 'Second spin', desc: 'A few more from the same artists.', ids: trackIds.slice(half), color: PLAYLIST_COLORS[1] },
+      ],
+      openPl: 'p1',
+      artistId: artistIds[0] ?? '',
+    });
+  } catch (e) {
+    // `npm run dev` starts the API alongside Vite, so it may need a moment.
+    if (attempt < 5) {
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      return init(attempt + 1);
+    }
+    console.error(e);
+    set({ loadError: 'Could not reach the Crate API server. Start it with npm run dev (or npm run server).' });
+  }
+}
+
+let toastTimer: number | undefined;
+function flash(toast: string) {
+  set({ toast });
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => set({ toast: '' }), 3500);
+}
 
 /* ---------------------------------------------------------------- navigation */
 
@@ -147,93 +224,132 @@ export const setQuery = (q: string) => set({ q, searching: true });
 
 /* -------------------------------------------------------------------- player */
 
-const synth = new Synth();
-let ticker: number | undefined;
-let lastTick = 0;
+const source: AudioSource = new PreviewSource({
+  onTime: (pos, len) => posStore.set({ pos, len }),
+  onEnded: () => next(true),
+  onError: (message) => {
+    set({ playing: false });
+    flash(message);
+  },
+});
+/** The track the audio source currently holds, so play/pause can resume it. */
+let loaded = '';
 
-function tick() {
-  const s = get();
-  if (!s.playing) return;
-  const now = Date.now();
-  const dt = Math.min(1, (now - lastTick) / 1000);
-  lastTick = now;
-  const pos = posStore.get().pos + dt;
-  if (pos >= TRACKS[s.cur].dur) {
-    next(true);
+async function start(id: string) {
+  loaded = id;
+  posStore.set({ pos: 0, len: 30 });
+  const result = await source.play(trackOf(id));
+  if (result !== 'unavailable') return;
+  markUnplayable(id);
+  if (loaded !== id) return;
+  loaded = '';
+  flash(`No preview for “${trackOf(id).title}”, skipped.`);
+  next(true);
+}
+
+/** Play a list from its first playable song. */
+export function playAll(list: string[]) {
+  const first = list.find(isPlayable);
+  if (first) playTrack(first, list);
+  else flash('None of these songs has a preview.');
+}
+
+/** Play a song. `list` becomes the queue (defaults to just this song); unplayable songs are dropped from it. */
+export function playTrack(id: string, list?: string[]) {
+  if (!isPlayable(id)) {
+    flash(`No preview available for “${trackOf(id).title}”.`);
     return;
   }
-  posStore.set({ pos });
-}
-
-function startAudio(id: string) {
-  const track = TRACKS[id];
-  synth.play(track, ARTISTS[track.artistId], get().vol);
-  lastTick = Date.now();
-  if (ticker === undefined) ticker = window.setInterval(tick, 200);
-}
-
-/** Play a song. `list` becomes the queue (defaults to just this song). */
-export function playTrack(id: string, list?: string[]) {
-  set({ cur: id, queue: list && list.length ? [...list] : [id], playing: true });
-  posStore.set({ pos: 0 });
-  startAudio(id);
+  const queue = (list && list.length ? list : [id]).filter((x) => x === id || isPlayable(x));
+  set({ cur: id, queue, playing: true });
+  void start(id);
 }
 
 export function togglePlay() {
-  const playing = !get().playing;
-  set({ playing });
-  if (playing) startAudio(get().cur);
-  else synth.pause();
+  const s = get();
+  if (!s.cur) return;
+  if (s.playing) {
+    set({ playing: false });
+    source.pause();
+    return;
+  }
+  if (!isPlayable(s.cur)) return flash(`No preview available for “${trackOf(s.cur).title}”.`);
+  set({ playing: true });
+  if (loaded === s.cur) source.resume();
+  else void start(s.cur);
 }
 
 function switchTo(id: string) {
   set({ cur: id });
-  posStore.set({ pos: 0 });
-  if (get().playing) startAudio(id);
+  posStore.set({ pos: 0, len: 30 });
+  if (get().playing) void start(id);
+  else {
+    source.pause();
+    loaded = '';
+  }
 }
 
-/** `auto` is true when a song ended by itself, so repeat-off can stop at the end of the queue. */
+function stop() {
+  source.pause();
+  set({ playing: false });
+}
+
+/** `auto` is true when a song ended (or was skipped) by itself, so repeat-off can stop at the end of the queue. */
 export function next(auto = false) {
   const s = get();
-  const i = s.queue.indexOf(s.cur);
-  if (s.shuffle && s.queue.length > 1) return switchTo(rand(s.queue.filter((x) => x !== s.cur)));
-  if (i + 1 < s.queue.length) return switchTo(s.queue[i + 1]);
-  if (s.repeat || !auto) return switchTo(s.queue[0]);
-  synth.pause();
-  set({ playing: false });
+  const queue = s.queue.filter((x) => x === s.cur || isPlayable(x));
+  const others = queue.filter((x) => x !== s.cur);
+  if (!others.length) {
+    if (s.repeat && isPlayable(s.cur) && s.playing) void start(s.cur);
+    else if (auto) stop();
+    return;
+  }
+  if (s.shuffle) return switchTo(rand(others));
+  const i = queue.indexOf(s.cur);
+  if (i + 1 < queue.length) return switchTo(queue[i + 1]);
+  if (s.repeat || !auto) return switchTo(queue[0]);
+  stop();
   posStore.set({ pos: 0 });
 }
 
 export function prev() {
   const s = get();
-  if (posStore.get().pos > 3) {
-    posStore.set({ pos: 0 });
-    return;
-  }
-  const i = Math.max(0, s.queue.indexOf(s.cur));
-  switchTo(s.queue[(i - 1 + s.queue.length) % s.queue.length]);
+  if (posStore.get().pos > 3) return seek(0);
+  const queue = s.queue.filter((x) => x === s.cur || isPlayable(x));
+  if (queue.length < 2) return seek(0);
+  const i = Math.max(0, queue.indexOf(s.cur));
+  switchTo(queue[(i - 1 + queue.length) % queue.length]);
 }
 
 export function playNext(id: string) {
   const s = get();
   if (id === s.cur) return set({ modal: null });
+  if (!isPlayable(id)) {
+    set({ modal: null });
+    return flash(`No preview available for “${trackOf(id).title}”.`);
+  }
+  if (!s.cur) return set({ modal: null, cur: id, queue: [id] });
   const queue = s.queue.filter((x) => x !== id);
   queue.splice(queue.indexOf(s.cur) + 1, 0, id);
   set({ queue, modal: null });
 }
 
-export const seek = (pos: number) => posStore.set({ pos });
+export function seek(pos: number) {
+  source.seek(pos);
+  posStore.set({ pos });
+}
 export function setVolume(vol: number) {
   set({ vol });
-  synth.setVolume(vol);
+  source.setVolume(vol);
 }
 export const toggleShuffle = () => set({ shuffle: !get().shuffle });
 export const toggleRepeat = () => set({ repeat: !get().repeat });
 
-/** Songs that will play after the current one, in order (up to 12). */
+/** Playable songs after the current one, in order (up to 12). */
 export function upcoming(s: State): string[] {
-  const i = s.queue.indexOf(s.cur);
-  return [...s.queue.slice(i + 1), ...(s.repeat ? s.queue.slice(0, Math.max(0, i)) : [])].slice(0, 12);
+  const queue = s.queue.filter((x) => x === s.cur || isPlayable(x));
+  const i = queue.indexOf(s.cur);
+  return [...queue.slice(i + 1), ...(s.repeat ? queue.slice(0, Math.max(0, i)) : [])].slice(0, 12);
 }
 
 /* ------------------------------------------------------------------- ranking */
@@ -370,14 +486,25 @@ export const setRecMode = (recMode: State['recMode']) => set({ recMode });
 export const setGenre = (genre: string) => set({ genre });
 export const setPrompt = (prompt: string) => set({ prompt });
 
-export function runRec() {
+export async function runRec() {
   const s = get();
-  const last = s.recs[0];
-  const entry =
-    s.recMode === 'song'
-      ? spinSong(s.genre, s.prompt, last && last.type === 'song' ? last.id : undefined)
-      : generatePlaylist(s.prompt);
-  set({ recs: [entry, ...s.recs].slice(0, 6) });
+  if (s.recBusy) return;
+  set({ recBusy: true });
+  try {
+    const last = s.recs[0];
+    const songMode = s.recMode === 'song';
+    const pool = await loadPool(songMode ? s.genre : 'Any');
+    const entry = songMode
+      ? spinSong(pool, s.genre, s.prompt, last && last.type === 'song' ? last.id : undefined)
+      : generatePlaylist(pool, s.prompt);
+    if (entry) set({ recs: [entry, ...get().recs].slice(0, 6) });
+    else flash('Nothing playable came back for that genre.');
+  } catch (e) {
+    console.error(e);
+    flash('Could not reach the Crate API server.');
+  } finally {
+    set({ recBusy: false });
+  }
 }
 
 /** Save the newest generated playlist to the user's playlists. */

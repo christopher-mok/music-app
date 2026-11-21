@@ -1,65 +1,190 @@
-import type { Artist, Elo, Playlist, Track } from '../types';
+import { createStore } from '../state/store';
+import type { Artist, Track } from '../types';
 
 /*
- * Placeholder catalogue. Every artist and song here is invented; swap this
- * module for a real API / database when there is a backend.
+ * Client-side catalogue: a cache over the Crate API server (server/index.ts),
+ * which reads the music_data bundle. Nothing is preloaded. Items arrive from
+ * API calls, and `artistOf` / `trackOf` request anything missing in the
+ * background and return a placeholder until it lands.
  */
 
-type ArtistSeed = Omit<Artist, 'id'>;
-type TrackSeed = Omit<Track, 'id' | 'n'>;
+export const ARTISTS: Record<string, Artist> = {};
+export const TRACKS: Record<string, Track> = {};
+/** Each artist's songs, playable first, once fetched. */
+const ARTIST_TRACKS: Record<string, string[]> = {};
 
-const artistSeeds: Record<string, ArtistSeed> = {
-  a1: { name: 'Paper Lanterns', genre: 'Dream pop', color: '#3F5BD9', tint: '#AFC0FF', bpm: 84, wave: 'triangle', minor: false, pat: [0, 1, 2, 3, 2, 1, 2, 1] },
-  a2: { name: 'Odette Marlow', genre: 'Soul', color: '#B4532A', tint: '#F4C7A8', bpm: 76, wave: 'sine', minor: false, pat: [0, 2, 1, 2, 0, 2, 3, 2] },
-  a3: { name: 'Halcyon Drive', genre: 'Synthwave', color: '#7B3FC4', tint: '#D9B8FF', bpm: 108, wave: 'sawtooth', minor: true, pat: [0, 0, 2, 0, 1, 0, 2, 3] },
-  a4: { name: 'Low Tide Social', genre: 'Indie rock', color: '#2E7D5B', tint: '#A9E0C4', bpm: 124, wave: 'square', minor: false, pat: [0, 2, 0, 2, 1, 2, 0, 3] },
-  a5: { name: 'Kiko Arai', genre: 'House', color: '#C2410C', tint: '#FFC59E', bpm: 122, wave: 'square', minor: true, pat: [0, 3, 2, 3, 0, 3, 1, 3] },
-  a6: { name: 'The Velvet Static', genre: 'Shoegaze', color: '#35607E', tint: '#A8CBE3', bpm: 92, wave: 'sawtooth', minor: false, pat: [0, 1, 2, 1, 0, 1, 2, 3] },
-  a7: { name: 'Marrow & Pine', genre: 'Folk', color: '#6B6A2A', tint: '#DAD98A', bpm: 96, wave: 'triangle', minor: false, pat: [0, 2, 1, 2, 3, 2, 1, 2] },
-  a8: { name: 'Juno Okafor', genre: 'R&B', color: '#A3336B', tint: '#F2A9CC', bpm: 70, wave: 'sine', minor: true, pat: [0, 2, 3, 2, 1, 2, 3, 1] },
-  a9: { name: 'Brass Monsoon', genre: 'Jazz', color: '#8A5A12', tint: '#EBC878', bpm: 132, wave: 'triangle', minor: true, pat: [0, 1, 2, 3, 3, 2, 1, 0] },
-  a10: { name: 'Sable Kid', genre: 'Hip-hop', color: '#2B2F36', tint: '#9AA3B2', bpm: 88, wave: 'square', minor: true, pat: [0, 0, 3, 0, 2, 0, 3, 1] },
-};
+/** Bumped whenever the cache changes, so subscribed components re-render. */
+export const catalogStore = createStore({ v: 0 });
+const bump = () => catalogStore.set({ v: catalogStore.get().v + 1 });
 
-const trackSeeds: Record<string, TrackSeed> = {
-  t1: { title: 'Glass Weather', artistId: 'a1', dur: 204, tags: ['rain', 'dreamy', 'night', 'calm', 'soft'], root: 60, prog: [0, 5, 3, 4] },
-  t2: { title: 'Slow Polaroid', artistId: 'a1', dur: 231, tags: ['nostalgic', 'summer', 'dreamy', 'sunset', 'slow'], root: 62, prog: [0, 3, 5, 4] },
-  t3: { title: 'Honey in the Wire', artistId: 'a2', dur: 198, tags: ['warm', 'love', 'sunday', 'morning', 'cozy'], root: 65, prog: [0, 5, 1, 4] },
-  t4: { title: 'Sunday Collar', artistId: 'a2', dur: 245, tags: ['sunday', 'slow', 'cozy', 'coffee', 'calm'], root: 63, prog: [0, 3, 0, 4] },
-  t5: { title: 'Neon Causeway', artistId: 'a3', dur: 222, tags: ['drive', 'night', 'neon', 'energy', 'city'], root: 57, prog: [0, 5, 2, 6] },
-  t6: { title: "Afterimage '86", artistId: 'a3', dur: 263, tags: ['nostalgic', 'retro', 'night', 'drive', 'late'], root: 59, prog: [0, 2, 5, 4] },
-  t7: { title: 'Parking Lot Saints', artistId: 'a4', dur: 187, tags: ['loud', 'summer', 'friends', 'energy', 'upbeat'], root: 64, prog: [0, 4, 5, 3] },
-  t8: { title: 'Borrowed Jacket', artistId: 'a4', dur: 209, tags: ['autumn', 'walk', 'bittersweet', 'sad', 'guitar'], root: 62, prog: [0, 5, 3, 3] },
-  t9: { title: 'Tangerine Loop', artistId: 'a5', dur: 312, tags: ['dance', 'party', 'upbeat', 'summer', 'workout'], root: 57, prog: [0, 0, 5, 3] },
-  t10: { title: '4AM Laundromat', artistId: 'a5', dur: 348, tags: ['late', 'night', 'dance', 'focus', 'hypnotic'], root: 55, prog: [0, 2, 0, 6] },
-  t11: { title: 'Feedback Garden', artistId: 'a6', dur: 276, tags: ['loud', 'dreamy', 'hazy', 'rain', 'wall'], root: 61, prog: [0, 3, 5, 3] },
-  t12: { title: 'Blurred to Blue', artistId: 'a6', dur: 254, tags: ['sad', 'rain', 'hazy', 'night', 'slow'], root: 59, prog: [0, 5, 3, 4] },
-  t13: { title: 'Creek Bed Hymn', artistId: 'a7', dur: 193, tags: ['morning', 'calm', 'acoustic', 'nature', 'cozy'], root: 67, prog: [0, 3, 4, 0] },
-  t14: { title: 'Kettle Song', artistId: 'a7', dur: 176, tags: ['cozy', 'morning', 'coffee', 'acoustic', 'happy'], root: 65, prog: [0, 4, 3, 4] },
-  t15: { title: 'Velour', artistId: 'a8', dur: 215, tags: ['love', 'late', 'night', 'smooth', 'slow', 'rnb'], root: 58, prog: [0, 5, 3, 6] },
-  t16: { title: 'Text Me the Moon', artistId: 'a8', dur: 201, tags: ['love', 'night', 'sad', 'smooth', 'late', 'rnb'], root: 56, prog: [0, 3, 6, 4] },
-  t17: { title: 'Monsoon Shuffle', artistId: 'a9', dur: 289, tags: ['rain', 'upbeat', 'brass', 'dinner', 'swing'], root: 60, prog: [0, 3, 6, 2] },
-  t18: { title: 'Blue Hour Standard', artistId: 'a9', dur: 334, tags: ['study', 'focus', 'calm', 'late', 'dinner'], root: 58, prog: [0, 5, 1, 4] },
-  t19: { title: 'Corner Store Crown', artistId: 'a10', dur: 172, tags: ['confident', 'workout', 'energy', 'city', 'walk', 'rap'], root: 55, prog: [0, 0, 5, 6] },
-  t20: { title: 'Ledger', artistId: 'a10', dur: 196, tags: ['focus', 'study', 'night', 'city', 'moody', 'rap'], root: 53, prog: [0, 6, 5, 6] },
-};
+/* ------------------------------------------------------------------ colours */
 
-export const ARTIST_IDS = Object.keys(artistSeeds);
-export const TRACK_IDS = Object.keys(trackSeeds);
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
 
-export const ARTISTS: Record<string, Artist> = Object.fromEntries(
-  ARTIST_IDS.map((id) => [id, { id, ...artistSeeds[id] }]),
-);
+/** Stable cover colours from the artist id (the bundle has no artwork). */
+function colours(id: string): { color: string; tint: string } {
+  const hue = hash(id) % 360;
+  return { color: `hsl(${hue} 55% 38%)`, tint: `hsl(${hue} 80% 80%)` };
+}
 
-export const TRACKS: Record<string, Track> = Object.fromEntries(
-  TRACK_IDS.map((id, n) => [id, { id, n, ...trackSeeds[id] }]),
-);
+/* ------------------------------------------------------------------- ingest */
 
-export const GENRES = ARTIST_IDS.map((id) => ARTISTS[id].genre);
+interface ArtistDTO {
+  id: string;
+  name: string;
+  genres: string[];
+}
+type TrackDTO = Omit<Track, 'n'>;
+export interface Bundle {
+  artists: ArtistDTO[];
+  tracks: TrackDTO[];
+}
 
-export const tracksByArtist = (artistId: string) => TRACK_IDS.filter((id) => TRACKS[id].artistId === artistId);
+const titleCase = (g: string) => g.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-/** Offsets for the circle on each generated cover, cycled by track index. */
+function ingest(b: Bundle) {
+  for (const a of b.artists) {
+    ARTISTS[a.id] = { id: a.id, name: a.name, genres: a.genres, genre: titleCase(a.genres[0] ?? ''), ...colours(a.id) };
+  }
+  for (const t of b.tracks) TRACKS[t.id] = { ...t, n: Number(t.id) || 0 };
+  bump();
+}
+
+/* --------------------------------------------------------------------- http */
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`${path} failed with ${res.status}`);
+  return (await res.json()) as T;
+}
+
+const q = encodeURIComponent;
+
+/* -------------------------------------------------- lookups with lazy fetch */
+
+const pendingTracks = new Set<string>();
+const pendingArtists = new Set<string>();
+const inflight = new Set<string>();
+let flushQueued = false;
+
+/** Batch every missing id requested during one render into one call per kind. */
+function queueFetch() {
+  if (flushQueued) return;
+  flushQueued = true;
+  queueMicrotask(() => {
+    flushQueued = false;
+    const tracks = [...pendingTracks].filter((id) => !inflight.has(`t:${id}`));
+    const artists = [...pendingArtists].filter((id) => !inflight.has(`a:${id}`));
+    pendingTracks.clear();
+    pendingArtists.clear();
+    const load = (kind: 't' | 'a', ids: string[], path: string) => {
+      if (!ids.length) return;
+      ids.forEach((id) => inflight.add(`${kind}:${id}`));
+      get<Bundle>(path)
+        .then(ingest)
+        .catch((e) => console.error(e))
+        .finally(() => ids.forEach((id) => inflight.delete(`${kind}:${id}`)));
+    };
+    load('t', tracks, `/api/tracks?ids=${tracks.map(q).join(',')}`);
+    load('a', artists, `/api/artists?ids=${artists.map(q).join(',')}`);
+  });
+}
+
+const blankArtist = (id: string): Artist => ({ id, name: '…', genre: '', genres: [], color: '#C9CDD3', tint: '#E6E8EB' });
+const blankTrack = (id: string): Track => ({ id, title: 'Loading…', artistId: '', dur: 0, hasPreview: false, n: 0 });
+
+export function artistOf(id: string): Artist {
+  const a = ARTISTS[id];
+  if (a) return a;
+  if (id) {
+    pendingArtists.add(id);
+    queueFetch();
+  }
+  return blankArtist(id);
+}
+
+export function trackOf(id: string): Track {
+  const t = TRACKS[id];
+  if (t) return t;
+  if (id) {
+    pendingTracks.add(id);
+    queueFetch();
+  }
+  return blankTrack(id);
+}
+
+/** True once the track is cached and has a preview to play. */
+export const isPlayable = (id: string) => !!TRACKS[id]?.hasPreview;
+
+/** Deezer had no preview after all (e.g. removed since the bundle was built). */
+export function markUnplayable(id: string) {
+  const t = TRACKS[id];
+  if (t?.hasPreview) {
+    TRACKS[id] = { ...t, hasPreview: false };
+    bump();
+  }
+}
+
+/* -------------------------------------------------------------- API calls */
+
+/** Popular artists with a few playable songs each, used for the starting state. */
+export async function loadSeed(): Promise<{ artistIds: string[]; trackIds: string[] }> {
+  const b = await get<Bundle>('/api/seed?artists=12&per=2');
+  ingest(b);
+  return { artistIds: b.artists.map((a) => a.id), trackIds: b.tracks.map((t) => t.id) };
+}
+
+/** An artist's song ids (playable first). Undefined until fetched. */
+export function tracksByArtist(id: string): string[] | undefined {
+  const cached = ARTIST_TRACKS[id];
+  if (cached) return cached;
+  if (id && !inflight.has(`at:${id}`)) {
+    inflight.add(`at:${id}`);
+    get<Bundle>(`/api/artists/${q(id)}/tracks`)
+      .then((b) => {
+        ARTIST_TRACKS[id] = b.tracks.map((t) => t.id);
+        ingest(b);
+      })
+      .catch((e) => console.error(e))
+      .finally(() => inflight.delete(`at:${id}`));
+  }
+  return undefined;
+}
+
+export interface SearchResult {
+  songs: string[];
+  artists: string[];
+}
+
+export async function search(query: string): Promise<SearchResult> {
+  const r = await get<Bundle & { artistIds: string[] }>(`/api/search?q=${q(query)}&limit=12`);
+  ingest(r);
+  return { songs: r.tracks.map((t) => t.id), artists: r.artistIds };
+}
+
+/** A random pool of playable song ids, optionally from one genre. */
+export async function loadPool(genre: string): Promise<string[]> {
+  const b = await get<Bundle>(`/api/pool?genre=${q(genre)}&limit=150`);
+  ingest(b);
+  return b.tracks.map((t) => t.id);
+}
+
+/** The most common genres in the catalogue (lower-case). */
+export const loadGenres = () => get<string[]>('/api/genres?limit=16');
+
+/** A fresh 30s Deezer preview URL, or null if Deezer has none. */
+export async function previewUrl(trackId: string): Promise<string | null> {
+  const r = await get<{ url: string | null }>(`/api/preview/${q(trackId)}`);
+  return r.url;
+}
+
+/* ---------------------------------------------------------------- constants */
+
+/** Offsets for the circle on each generated cover, cycled by track number. */
 export const COVER_SPOTS: Array<[string, string]> = [
   ['-20%', '-20%'],
   ['50%', '-25%'],
@@ -71,22 +196,5 @@ export const COVER_SPOTS: Array<[string, string]> = [
 
 export const PLAYLIST_COLORS = ['#35607E', '#A3336B', '#2E7D5B', '#8A5A12'];
 
-/* Placeholder starting state for the signed-in user. */
-
-export const INITIAL_SONG_ELO: Elo = {
-  t1: 1712, t11: 1688, t15: 1655, t5: 1630, t3: 1604, t9: 1571,
-  t17: 1548, t7: 1520, t13: 1493, t19: 1466, t6: 1431, t12: 1402,
-};
-
-export const INITIAL_ARTIST_ELO: Elo = {
-  a1: 1698, a6: 1664, a8: 1621, a3: 1590, a2: 1556, a5: 1512, a9: 1470, a4: 1433,
-};
-
-export const INITIAL_PLAYLISTS: Playlist[] = [
-  { id: 'p1', name: 'Night Bus Home', desc: 'Windows fogged, headphones on.', ids: ['t5', 't15', 't12', 't10', 't20', 't6'], color: '#2438E0' },
-  { id: 'p2', name: 'Sunday Slow', desc: 'Coffee first, everything else later.', ids: ['t3', 't4', 't13', 't14', 't1'], color: '#B93C0A' },
-  { id: 'p3', name: 'Desk Hours', desc: 'Steady enough to work to.', ids: ['t18', 't20', 't10', 't2', 't13'], color: '#0F6B5C' },
-  { id: 'p4', name: 'Loud Kitchen', desc: 'Cooking for people you like.', ids: ['t7', 't9', 't17', 't19', 't11'], color: '#7A2E8E' },
-];
-
+/* The signed-in user is still hard-coded; accounts are a separate task. */
 export const USER = { name: 'Chris', initial: 'C' };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ARTISTS, TRACKS } from '../data/catalog';
+import { artistOf, trackOf } from '../data/catalog';
 import { PLACEMENT_ROUNDS, SEED, score } from '../lib/elo';
 import { mark, order } from '../lib/util';
 import {
@@ -56,7 +56,7 @@ function Shell({ eyebrow, title, children }: { eyebrow: string; title: string; c
 
 function DuelCard({ kind, id, other }: { kind: Kind; id: string; other: string }) {
   const isSong = kind === 'songs';
-  const artist = isSong ? ARTISTS[TRACKS[id].artistId] : ARTISTS[id];
+  const artist = isSong ? artistOf(trackOf(id).artistId) : artistOf(id);
   const title = labelOf(kind, id);
   return (
     <button className="duel-card card" onClick={() => vote(id, other)}>
@@ -150,8 +150,8 @@ function RankDialog({ modal }: { modal: Extract<Modal, { type: 'rank' }> }) {
 
 function SongMenu({ id }: { id: string }) {
   const { songElo, playlists } = useCrate();
-  const track = TRACKS[id];
-  const artist = ARTISTS[track.artistId];
+  const track = trackOf(id);
+  const artist = artistOf(track.artistId);
 
   return (
     <Shell eyebrow={artist.name} title={track.title}>
@@ -194,7 +194,7 @@ function QueueDialog() {
   const note = s.shuffle
     ? 'Shuffle is on, so the order below will vary.'
     : list.length
-      ? `Playing after “${TRACKS[s.cur].title}”.`
+      ? `Playing after “${trackOf(s.cur).title}”.`
       : 'Nothing queued after this song.';
   return (
     <Shell eyebrow="Up next" title="Queue">

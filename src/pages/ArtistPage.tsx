@@ -1,14 +1,15 @@
 import { Avatar } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
-import { ARTISTS, tracksByArtist } from '../data/catalog';
+import { artistOf, isPlayable, tracksByArtist } from '../data/catalog';
 import { score } from '../lib/elo';
 import { order } from '../lib/util';
 import { openRank, playTrack, useCrate } from '../state/crate';
 
 export function ArtistPage() {
   const { artistId, artistElo } = useCrate();
-  const artist = ARTISTS[artistId];
+  const artist = artistOf(artistId);
   const tracks = tracksByArtist(artistId);
+  const playable = (tracks ?? []).filter(isPlayable);
   const ranked = artistId in artistElo;
 
   return (
@@ -16,7 +17,7 @@ export function ArtistPage() {
       <header className="hero is-center">
         <Avatar artistId={artistId} size={128} />
         <div className="hero-text">
-          <span className="eyebrow">{artist.genre}</span>
+          <span className="eyebrow">{artist.genres.slice(0, 3).join(' · ')}</span>
           <h1>{artist.name}</h1>
           <span className="strong small">
             {ranked
@@ -24,7 +25,7 @@ export function ArtistPage() {
               : 'Not ranked yet'}
           </span>
           <div className="actions">
-            <button className="btn btn-primary" onClick={() => playTrack(tracks[0], tracks)}>
+            <button className="btn btn-primary" disabled={!playable.length} onClick={() => playTrack(playable[0], playable)}>
               Play
             </button>
             <button className="btn btn-outline" onClick={() => openRank('artists', artistId)}>
@@ -35,9 +36,13 @@ export function ArtistPage() {
       </header>
       <section className="list">
         <h2 className="list-heading">Songs</h2>
-        {tracks.map((id) => (
-          <SongRow key={id} id={id} list={tracks} showScore />
-        ))}
+        {!tracks ? (
+          <p className="muted">Loading songs…</p>
+        ) : !tracks.length ? (
+          <p className="muted">No songs for this artist in the catalogue yet.</p>
+        ) : (
+          tracks.map((id) => <SongRow key={id} id={id} list={tracks} showScore />)
+        )}
       </section>
     </>
   );

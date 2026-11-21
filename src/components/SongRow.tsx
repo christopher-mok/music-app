@@ -1,4 +1,4 @@
-import { ARTISTS, TRACKS } from '../data/catalog';
+import { artistOf, isPlayable, trackOf } from '../data/catalog';
 import { score } from '../lib/elo';
 import { fmt } from '../lib/util';
 import { openSongMenu, playTrack, useCrate } from '../state/crate';
@@ -17,14 +17,20 @@ interface Props {
 
 export function SongRow({ id, list, rank, showScore }: Props) {
   const { cur, songElo, hl } = useCrate();
-  const track = TRACKS[id];
-  const artist = ARTISTS[track.artistId];
+  const track = trackOf(id);
+  const artist = artistOf(track.artistId);
   const ranked = id in songElo;
   const moved = rank !== undefined && hl?.kind === 'songs' && hl.id === id;
+  const playable = isPlayable(id);
 
   return (
-    <div className={`row${moved ? ' is-moved' : ''}`}>
-      <button className="row-main" onClick={() => playTrack(id, list)} aria-label={`Play ${track.title} by ${artist.name}`}>
+    <div className={`row${moved ? ' is-moved' : ''}${playable ? '' : ' is-unplayable'}`}>
+      <button
+        className="row-main"
+        onClick={() => playTrack(id, list)}
+        aria-disabled={!playable}
+        aria-label={playable ? `Play ${track.title} by ${artist.name}` : `${track.title} by ${artist.name}, no preview available`}
+      >
         {rank !== undefined && <span className={`row-rank${rank <= 3 ? ' is-top' : ''}`}>{rank}</span>}
         <Cover trackId={id} />
         <span className="row-text">
@@ -34,7 +40,7 @@ export function SongRow({ id, list, rank, showScore }: Props) {
         {showScore && ranked ? (
           <span className="row-score">{score(songElo[id])}</span>
         ) : (
-          <span className="row-meta">{fmt(track.dur)}</span>
+          <span className="row-meta">{playable ? (track.dur ? fmt(track.dur) : '') : 'No preview'}</span>
         )}
       </button>
       <button className="icon-btn is-quiet" onClick={() => openSongMenu(id)} aria-label={`More actions for ${track.title}`}>

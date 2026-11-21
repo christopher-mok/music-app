@@ -1,4 +1,4 @@
-import { ARTISTS, TRACKS } from '../data/catalog';
+import { artistOf, trackOf } from '../data/catalog';
 import { score } from '../lib/elo';
 import { fmt } from '../lib/util';
 import {
@@ -12,13 +12,16 @@ import {
   toggleRepeat,
   toggleShuffle,
   useCrate,
+  useLen,
   usePos,
 } from '../state/crate';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 
-function SeekBar({ duration }: { duration: number }) {
+/** Seeks within what is actually playing: the 30s preview, not the full song. */
+function SeekBar() {
   const pos = usePos();
+  const duration = Math.max(1, Math.round(useLen()));
   return (
     <div className="seek">
       <span className="seek-time is-left">{fmt(pos)}</span>
@@ -28,7 +31,7 @@ function SeekBar({ duration }: { duration: number }) {
         min={0}
         max={duration}
         step={1}
-        value={Math.floor(pos)}
+        value={Math.min(duration, Math.floor(pos))}
         onChange={(e) => seek(Number(e.target.value))}
       />
       <span className="seek-time">{fmt(duration)}</span>
@@ -37,9 +40,10 @@ function SeekBar({ duration }: { duration: number }) {
 }
 
 export function PlayerBar() {
-  const { cur, playing, shuffle, repeat, vol, songElo } = useCrate();
-  const track = TRACKS[cur];
-  const artist = ARTISTS[track.artistId];
+  const { cur, playing, shuffle, repeat, vol, songElo, toast } = useCrate();
+  if (!cur) return <footer className="player" aria-label="Player" />;
+  const track = trackOf(cur);
+  const artist = artistOf(track.artistId);
   const ranked = cur in songElo;
 
   return (
@@ -47,9 +51,12 @@ export function PlayerBar() {
       <div className="player-now">
         <Cover trackId={cur} size={52} />
         <div className="row-text">
-          <span className="row-title">{track.title}</span>
-          <span className="row-sub">
-            {artist.name} · {artist.genre}
+          <span className="row-title">
+            {track.title}
+            <span className="source-tag" title="30-second preview from Deezer">Preview</span>
+          </span>
+          <span className={`row-sub${toast ? ' player-toast' : ''}`} role="status">
+            {toast || `${artist.name}${artist.genre ? ` · ${artist.genre}` : ''}`}
           </span>
         </div>
       </div>
@@ -72,7 +79,7 @@ export function PlayerBar() {
             <Icon name="repeat" />
           </button>
         </div>
-        <SeekBar duration={track.dur} />
+        <SeekBar />
       </div>
 
       <div className="player-side">

@@ -1,6 +1,6 @@
 import { ArtistRow } from '../components/ArtistRow';
 import { SongRow } from '../components/SongRow';
-import { ARTISTS, TRACKS, USER } from '../data/catalog';
+import { artistOf, trackOf, USER } from '../data/catalog';
 import { order } from '../lib/util';
 import { showRatings, useCrate } from '../state/crate';
 
@@ -15,8 +15,8 @@ const globalRank = (songsRanked: number) => Math.max(1, 1200 - songsRanked * 40)
 function topGenres(songOrder: string[]): string {
   const counts: Record<string, number> = {};
   for (const id of songOrder.slice(0, 6)) {
-    const genre = ARTISTS[TRACKS[id].artistId].genre;
-    counts[genre] = (counts[genre] ?? 0) + 1;
+    const genre = artistOf(trackOf(id).artistId).genre;
+    if (genre) counts[genre] = (counts[genre] ?? 0) + 1;
   }
   return Object.keys(counts)
     .sort((x, y) => counts[y] - counts[x])
@@ -47,7 +47,7 @@ export function Profile() {
             <h1>{USER.name}</h1>
             <span className="rank-badge">Rank on Crate #{globalRank(songs.length)}</span>
           </div>
-          <p className="muted">Leaning {topGenres(songs)}, going by the top of your song ranking.</p>
+          {topGenres(songs) && <p className="muted">Leaning {topGenres(songs)}, going by the top of your song ranking.</p>}
         </div>
       </header>
 

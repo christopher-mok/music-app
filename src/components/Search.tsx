@@ -1,6 +1,5 @@
-import { useRef } from 'react';
-import { USER } from '../data/catalog';
-import { searchArtists, searchSongs } from '../lib/recommend';
+import { useEffect, useRef, useState } from 'react';
+import { USER, search, type SearchResult } from '../data/catalog';
 import { closeSearch, go, openSearch, setQuery, useCrate } from '../state/crate';
 import { ArtistRow } from './ArtistRow';
 import { SongRow } from './SongRow';
@@ -22,8 +21,8 @@ export function TopBar() {
           ref={input}
           type="search"
           className={`search-input${searching ? ' is-open' : ''}`}
-          aria-label="Search songs, artists and genres"
-          placeholder="Search songs, artists, genres"
+          aria-label="Search songs and artists"
+          placeholder="Search songs and artists"
           value={q}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={openSearch}
@@ -45,14 +44,37 @@ export function TopBar() {
 /** Results layer shown over the blurred page while the search field is active. */
 export function SearchOverlay() {
   const { q } = useCrate();
-  const songs = searchSongs(q);
-  const artists = searchArtists(q);
   const term = q.trim();
+  const [result, setResult] = useState<{ term: string; data: SearchResult } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  // Debounced server search; a stale response is ignored by comparing terms.
+  useEffect(() => {
+    if (!term) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      search(term)
+        .then((data) => live && (setResult({ term, data }), setFailed(false)))
+        .catch(() => live && setFailed(true));
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [term]);
+
+  const current = result && result.term === term ? result.data : null;
+  const songs = term && current ? current.songs : [];
+  const artists = term && current ? current.artists : [];
   const hint = !term
-    ? 'Type a song, an artist, a genre, or a mood like “rain”.'
-    : songs.length || artists.length
-      ? `Results for “${term}”`
-      : `Nothing matches “${term}”.`;
+    ? 'Type a song title or an artist.'
+    : failed
+      ? 'Search is unavailable. Is the API server running?'
+      : !current
+        ? 'Searching…'
+        : songs.length || artists.length
+          ? `Results for “${term}”`
+          : `Nothing matches “${term}”.`;
 
   return (
     <div className="search-layer fade">
