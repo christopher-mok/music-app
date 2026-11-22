@@ -54,6 +54,8 @@ export interface State {
   vol: number;
   shuffle: boolean;
   repeat: boolean;
+  /* visualizer */
+  visualizer: boolean;
   /* ratings */
   songElo: Elo;
   artistElo: Elo;
@@ -103,6 +105,7 @@ const initial: State = {
   vol: 0.7,
   shuffle: false,
   repeat: true,
+  visualizer: false,
   songElo: {},
   artistElo: {},
   comps: 0,
@@ -344,6 +347,12 @@ export function setVolume(vol: number) {
 }
 export const toggleShuffle = () => set({ shuffle: !get().shuffle });
 export const toggleRepeat = () => set({ repeat: !get().repeat });
+export const audioTap = () => source.tap();
+export function toggleVisualizer() {
+  const visualizer = !get().visualizer;
+  if (visualizer) audioTap(); // inside the click, or Safari leaves the audio suspended
+  set({ visualizer });
+}
 
 /** Playable songs after the current one, in order (up to 12). */
 export function upcoming(s: State): string[] {

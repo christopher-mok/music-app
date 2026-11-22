@@ -19,6 +19,12 @@ export interface AudioEvents {
 /** `cancelled`: a newer play() or a pause() replaced this one. */
 export type PlayResult = 'playing' | 'unavailable' | 'cancelled';
 
+/** A point in the audio graph that can be analysed. */
+export interface AudioTap {
+  context: AudioContext;
+  node: AudioNode;
+}
+
 export interface AudioSource {
   /** Short label for the UI, e.g. "Preview". */
   readonly label: string;
@@ -30,6 +36,11 @@ export interface AudioSource {
   pause(): void;
   seek(seconds: number): void;
   setVolume(volume: number): void;
+  /**
+   * The signal for analysis, before volume is applied, or null if this source
+   * can't provide one. Call it from a user gesture so the audio may start.
+   */
+  tap(): AudioTap | null;
 }
 
 /** 30-second previews from Deezer, resolved through the API server. */
@@ -39,12 +50,16 @@ export class PreviewSource implements AudioSource {
   /** Increments per load so a slow URL lookup cannot start a stale track. */
   private loadId = 0;
   private volume = 0.7;
+  /** Built on first `tap()`. From then on all sound flows through it. */
+  private graph: (AudioTap & { gain: GainNode }) | null = null;
 
   constructor(private events: AudioEvents) {}
 
   private audio(): HTMLAudioElement {
     if (!this.el) {
       const el = new Audio();
+      // Must precede src, or Web Audio receives only silence from the CDN's audio.
+      el.crossOrigin = 'anonymous';
       el.preload = 'auto';
       el.volume = this.volume;
       el.addEventListener('timeupdate', () => this.events.onTime(el.currentTime, el.duration || 30));
@@ -64,6 +79,7 @@ export class PreviewSource implements AudioSource {
   async play(track: Track): Promise<PlayResult> {
     const id = ++this.loadId;
     const el = this.audio();
+    this.wakeGraph(); // before any await, while still inside the click
     el.pause();
     if (!this.canPlay(track)) return 'unavailable';
     let url: string | null;
@@ -87,6 +103,7 @@ export class PreviewSource implements AudioSource {
   }
 
   resume() {
+    this.wakeGraph();
     if (this.el?.getAttribute('src')) void this.el.play().catch(() => undefined);
   }
 
@@ -101,6 +118,29 @@ export class PreviewSource implements AudioSource {
 
   setVolume(volume: number) {
     this.volume = volume;
-    if (this.el) this.el.volume = volume;
+    // Once tapped, volume lives on the gain node so quiet playback still animates fully.
+    if (this.graph) this.graph.gain.gain.value = volume;
+    else if (this.el) this.el.volume = volume;
+  }
+
+  tap(): AudioTap | null {
+    if (!this.graph) {
+      if (typeof AudioContext === 'undefined') return null;
+      const el = this.audio();
+      const context = new AudioContext();
+      const node = context.createMediaElementSource(el);
+      const gain = context.createGain();
+      gain.gain.value = this.volume;
+      node.connect(gain).connect(context.destination);
+      el.volume = 1;
+      this.graph = { context, node, gain };
+    }
+    this.wakeGraph();
+    return this.graph;
+  }
+
+  private wakeGraph() {
+    const context = this.graph?.context;
+    if (context && context.state !== 'running') void context.resume().catch(() => undefined);
   }
 }

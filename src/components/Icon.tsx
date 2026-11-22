@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 
 type IconName =
   | 'home' | 'spark' | 'bars' | 'playlist' | 'play' | 'pause' | 'prev' | 'next'
-  | 'shuffle' | 'repeat' | 'queue' | 'volume' | 'more' | 'close';
+  | 'shuffle' | 'repeat' | 'queue' | 'volume' | 'more' | 'close' | 'visualizer'
+  | 'left' | 'right' | 'pin' | 'grid' | 'expand' | 'shrink';
 
 /* `fill` icons are solid shapes; the rest are 2px strokes. */
 const ICONS: Record<IconName, { fill?: boolean; body: ReactNode }> = {
@@ -20,6 +21,13 @@ const ICONS: Record<IconName, { fill?: boolean; body: ReactNode }> = {
   volume: { body: <><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M17 9a4 4 0 0 1 0 6" /></> },
   more: { fill: true, body: <><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></> },
   close: { body: <path d="M6 6l12 12M18 6L6 18" /> },
+  visualizer: { body: <path d="M12 12a2 2 0 0 1 2 2 4 4 0 0 1-4 4 6 6 0 0 1-6-6 8 8 0 0 1 8-8 9 9 0 0 1 9 9" /> },
+  left: { body: <path d="M15 5l-7 7 7 7" /> },
+  right: { body: <path d="M9 5l7 7-7 7" /> },
+  pin: { body: <path d="M9 3h6l-1 6 4 4v2H6v-2l4-4zM12 15v6" /> },
+  grid: { body: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /> },
+  expand: { body: <path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5" /> },
+  shrink: { body: <path d="M4 9h5V4M20 9h-5V4M9 20v-5H4M15 20v-5h5" /> },
 };
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

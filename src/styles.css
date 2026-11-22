@@ -1276,3 +1276,453 @@ input[type='range'] {
   border: 1px solid var(--warm);
   border-radius: 10px;
 }
+
+/* ---------------------------------------------------------------- visualizer */
+
+/* Portalled to <body>, so it sits above the app and its popups. */
+.viz {
+  --glass: rgba(12, 13, 18, 0.64);
+  --glass-line: rgba(255, 255, 255, 0.14);
+  --dim: rgba(255, 255, 255, 0.72);
+  --picker: min(440px, 44vw);
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  color-scheme: dark;
+  outline: none;
+}
+
+.viz button:focus-visible,
+.viz input:focus-visible {
+  outline-color: #fff;
+}
+
+.viz input[type='range'] {
+  accent-color: #fff;
+}
+
+.viz.is-idle {
+  cursor: none;
+}
+
+.viz-stage,
+.viz-stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.viz-chrome {
+  position: absolute;
+  z-index: 1;
+  transition: opacity 0.35s ease, transform 0.35s ease, right 0.25s ease;
+}
+
+.viz.is-idle .viz-chrome {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viz .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.viz-top {
+  top: max(16px, env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.viz.is-browsing .viz-top {
+  right: calc(var(--picker) + 16px);
+}
+
+.viz-track,
+.viz-window,
+.viz-dock,
+.viz-paused {
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.viz-track,
+.viz-window {
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+}
+
+.viz-track {
+  min-width: 0;
+  max-width: 420px;
+  gap: 12px;
+  padding: 8px 20px 8px 8px;
+  border-radius: 18px;
+}
+
+.viz-track-title,
+.viz-track-artist,
+.viz-current-title,
+.viz-current-sub,
+.viz-tile-title,
+.viz-tile-author {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viz-track-title {
+  font-weight: 700;
+}
+
+.viz-track-artist,
+.viz-current-sub {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.viz-window {
+  align-self: flex-start;
+  padding: 4px;
+  border-radius: 26px;
+}
+
+.viz-dock {
+  left: 0;
+  right: 0;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  width: min(820px, 100% - 24px);
+  margin: 0 auto;
+  padding: 12px 16px;
+  border-radius: 24px;
+  container-type: inline-size;
+}
+
+.viz.is-idle .viz-dock {
+  transform: translateY(12px);
+}
+
+.viz.is-browsing .viz-dock {
+  right: var(--picker);
+  width: min(820px, 100% - var(--picker) - 24px);
+}
+
+.viz-presets,
+.viz-preset-actions,
+.viz-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.viz-current {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+
+.viz-current:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.viz-current-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.viz-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.viz-pill:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.viz-pill.is-solid,
+.viz-pill.is-solid:hover {
+  background: #fff;
+  color: var(--ink);
+}
+
+.viz-hold {
+  min-width: 92px;
+}
+
+.viz-hold[aria-pressed='true'] {
+  background: #ffd166;
+  color: var(--ink);
+}
+
+.viz-countdown {
+  height: 3px;
+  margin: 12px 4px 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.viz-countdown span {
+  display: block;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  transform-origin: left;
+}
+
+.viz-countdown.is-held span {
+  background: #ffd166;
+}
+
+.viz .play-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.viz-transport .seek {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+
+.viz-transport .seek-time,
+.viz-transport .volume {
+  color: var(--dim);
+}
+
+/* The dock narrows on phones and beside the picker, so size by the dock. */
+@container (max-width: 700px) {
+  .viz-browse {
+    width: 44px;
+    padding: 0;
+  }
+
+  .viz-browse span,
+  .viz-transport .volume {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .viz-next {
+    width: 44px;
+    padding: 0;
+  }
+
+  .viz-next span,
+  .viz-transport .seek-time {
+    display: none;
+  }
+}
+
+/* Too narrow to share a row: the name gets its own, the buttons go below. */
+@container (max-width: 440px) {
+  .viz-presets {
+    flex-wrap: wrap;
+  }
+
+  .viz-preset-actions {
+    flex: 1 0 100%;
+  }
+
+  .viz-preset-actions .viz-pill {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  .viz-preset-actions .viz-pill svg {
+    display: none;
+  }
+
+  .viz-preset-actions .viz-pill span {
+    display: inline;
+  }
+}
+
+.viz-message,
+.viz-paused {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.viz-message {
+  width: min(360px, 100% - 32px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.viz-message p {
+  color: var(--dim);
+}
+
+.viz-paused {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 22px;
+  border-radius: 28px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.viz-picker {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  width: var(--picker);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: rgba(12, 13, 18, 0.9);
+  border-left: 1px solid var(--glass-line);
+}
+
+.viz-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.viz-search {
+  flex: none;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--glass-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.viz-search::placeholder {
+  color: var(--dim);
+}
+
+.viz-moods {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.viz-mood {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.viz-mood[aria-pressed='true'] {
+  background: #fff;
+  color: var(--ink);
+}
+
+.viz-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  align-content: start;
+  gap: 14px 10px;
+  padding: 3px;
+}
+
+.viz-tile {
+  min-width: 0;
+}
+
+.viz-thumb {
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  outline: 1px solid var(--glass-line);
+  outline-offset: -1px;
+}
+
+.viz-tile:hover .viz-thumb {
+  outline-color: rgba(255, 255, 255, 0.6);
+}
+
+.viz-tile[aria-pressed='true'] .viz-thumb {
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+}
+
+.viz-tile-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.viz-tile-author,
+.viz-empty {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .viz-picker {
+    inset: auto 0 0;
+    width: auto;
+    height: 68%;
+    border-left: 0;
+    border-top: 1px solid var(--glass-line);
+    border-radius: 22px 22px 0 0;
+  }
+
+  .viz-moods {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .viz.is-browsing .viz-top {
+    right: 16px;
+  }
+
+  /* The sheet covers the dock. */
+  .viz.is-browsing .viz-dock {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viz-chrome {
+    transition: none;
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Dialogs } from './components/Dialogs';
+import { MilkdropVisualizer } from './components/MilkdropVisualizer';
 import { PlayerBar } from './components/PlayerBar';
 import { SearchOverlay, TopBar } from './components/Search';
 import { Sidebar, TabBar } from './components/Sidebar';
@@ -26,7 +27,7 @@ const PAGES: Record<Screen, () => JSX.Element> = {
 const DRILL_IN: Screen[] = ['playlist', 'artist', 'profile'];
 
 export default function App() {
-  const { screen, openPl, artistId, searching } = useCrate();
+  const { screen, openPl, artistId, searching, visualizer } = useCrate();
   const scroller = useRef<HTMLDivElement>(null);
   const Page = PAGES[screen];
   // A new key replays the slide when moving between two playlists or two artists.
@@ -38,6 +39,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {visualizer && <MilkdropVisualizer />}
       <div className="shell">
         <Sidebar />
         <main className="main">

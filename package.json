@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "butterchurn": "2.6.7",
+    "butterchurn-presets": "2.4.7",
     "express": "^4.21.2",
     "music-data": "file:./music_data/ts",
     "react": "^18.3.1",

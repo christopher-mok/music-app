@@ -11,6 +11,7 @@ import {
   togglePlay,
   toggleRepeat,
   toggleShuffle,
+  toggleVisualizer,
   useCrate,
   useLen,
   usePos,
@@ -19,7 +20,7 @@ import { Cover } from './Cover';
 import { Icon } from './Icon';
 
 /** Seeks within what is actually playing: the 30s preview, not the full song. */
-function SeekBar() {
+export function SeekBar() {
   const pos = usePos();
   const duration = Math.max(1, Math.round(useLen()));
   return (
@@ -40,7 +41,7 @@ function SeekBar() {
 }
 
 export function PlayerBar() {
-  const { cur, playing, shuffle, repeat, vol, songElo, toast } = useCrate();
+  const { cur, playing, shuffle, repeat, vol, songElo, toast, visualizer: isVisualizerOn } = useCrate();
   if (!cur) return <footer className="player" aria-label="Player" />;
   const track = trackOf(cur);
   const artist = artistOf(track.artistId);
@@ -88,6 +89,9 @@ export function PlayerBar() {
         </button>
         <button className="icon-btn" onClick={openQueue} aria-label="Queue">
           <Icon name="queue" />
+        </button>
+        <button className={`icon-btn${isVisualizerOn ? ' is-on' : ' is-quiet'}`} onClick={toggleVisualizer} aria-label="Visualizer" title="Visualizer" aria-pressed={isVisualizerOn}>
+          <Icon name="visualizer" />
         </button>
         <div className="volume">
           <Icon name="volume" />
