@@ -11,6 +11,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MusicData } from 'music-data';
+import { mkdirSync } from 'node:fs';
+import { type Catalogue, userRoutes } from './userRoutes';
+import { UserStore } from './userStore';
 
 /* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -19,6 +22,11 @@ const BUNDLE = join(dirname(fileURLToPath(import.meta.url)), '..', 'music_data',
 const md = new MusicData(BUNDLE);
 /* Extra read-only queries the package does not offer (track lookup and search). */
 const db = new DatabaseSync(join(BUNDLE, 'music.db'), { readOnly: true });
+
+/* Saved ratings and playlists (US6), in a writable file outside the bundle. */
+const USER_DB = process.env.USER_DB ?? join(dirname(fileURLToPath(import.meta.url)), '..', '.data', 'user.db');
+if (USER_DB !== ':memory:') mkdirSync(dirname(USER_DB), { recursive: true });
+const users = new UserStore(USER_DB);
 
 /* ------------------------------------------------------------------ shapes */
 
@@ -188,6 +196,24 @@ app.get('/api/search', route((req, res) => {
   // artistIds keeps the search ranking; `artists` also includes track artists.
   res.json({ ...bundle(tracks, artistIds), artistIds });
 }));
+
+/** Ids from `ids` that are not in `table` (checked in chunks to stay under SQLite's parameter limit). */
+function missing(table: 'tracks' | 'artists', col: string, ids: string[]): string[] {
+  const found = new Set<string>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const sql = `SELECT ${col} AS id FROM ${table} WHERE ${col} IN (${chunk.map(() => '?').join(',')})`;
+    for (const r of db.prepare(sql).all(...chunk) as { id: string | number }[]) found.add(String(r.id));
+  }
+  return ids.filter((id) => !found.has(id));
+}
+
+const catalogue: Catalogue = {
+  missingTracks: (ids) => missing('tracks', 'id', ids),
+  missingArtists: (ids) => missing('artists', 'mbid', ids),
+};
+
+app.use('/api/me', userRoutes(users, catalogue));
 
 /** A fresh 30s Deezer preview URL (the package caches it for 10 minutes). */
 app.get('/api/preview/:id', route(async (req, res) => {

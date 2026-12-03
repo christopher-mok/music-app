@@ -77,3 +77,6 @@ dist/
 
 # macOS
 .DS_Store
+
+# Saved user data (ratings, playlists) from the API server
+/.data/

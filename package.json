@@ -8,7 +8,8 @@
     "server": "tsx watch server/index.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test server/*.test.ts"
   },
   "dependencies": {
     "butterchurn": "2.6.7",

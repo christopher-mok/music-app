@@ -9,6 +9,7 @@ import {
   markUnplayable,
   trackOf,
 } from '../data/catalog';
+import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, undoMatchup } from '../data/userApi';
 import { PLACEMENT_ROUNDS, applyResult, pickPair } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { generatePlaylist, spinSong } from '../lib/recommend';
@@ -17,8 +18,9 @@ import type { Duel, Elo, Kind, Modal, Playlist, Rec, Screen } from '../types';
 import { createStore, useStore } from './store';
 
 /*
- * App state and every action that changes it. Nothing here is persisted yet:
- * a reload starts again from the seed fetched in `init()`.
+ * App state and every action that changes it. Ratings, matchups and playlists
+ * are saved through the API (see `autosave` and src/data/userApi.ts); the rest
+ * (screen, queue, search) starts fresh on each load.
  */
 
 interface Focus {
@@ -153,32 +155,51 @@ export const labelOf = (kind: Kind, id: string) => (kind === 'songs' ? trackOf(i
 /** Seed value for the n-th starting item: a gentle slope from 1700 down. */
 const seedElo = (ids: string[]) => Object.fromEntries(ids.map((id, i) => [id, 1700 - i * 30]));
 
+/** Highest n among user-made playlist ids (`u<n>`), so new ids never collide with saved ones. */
+const highestUserPlaylist = (playlists: Playlist[]) =>
+  playlists.reduce((n, p) => Math.max(n, /^u(\d+)$/.test(p.id) ? Number(p.id.slice(1)) : 0), 0);
+
 /**
- * Load the starting state from the API: popular real artists and their
- * playable songs. Part of it arrives pre-ranked so the ranking pages and
- * matchups have something to work with.
+ * Load the starting state from the API. A returning user gets their saved
+ * ratings and playlists back. A first-time user gets popular real artists and
+ * their playable songs, part of it pre-ranked so the ranking pages and
+ * matchups have something to work with; that seed is then saved.
  */
 export async function init(attempt = 0): Promise<void> {
   try {
-    const [{ artistIds, trackIds }, genres] = await Promise.all([loadSeed(), loadGenres()]);
+    const [{ artistIds, trackIds }, genres, saved] = await Promise.all([loadSeed(), loadGenres(), loadSaved()]);
     const half = Math.ceil(trackIds.length / 2);
+    const prefs: Pick<State, 'songElo' | 'artistElo' | 'comps' | 'playlists' | 'plCount'> = saved.exists
+      ? {
+          songElo: saved.songElo,
+          artistElo: saved.artistElo,
+          comps: saved.comps,
+          playlists: saved.playlists,
+          plCount: highestUserPlaylist(saved.playlists),
+        }
+      : {
+          songElo: seedElo(trackIds.filter((_, i) => i % 2 === 0).slice(0, 10)),
+          artistElo: seedElo(artistIds.slice(0, 6)),
+          comps: 0,
+          playlists: [
+            { id: 'p1', name: 'Starter crate', desc: 'Well-known songs to rank first.', ids: trackIds.slice(0, half), color: PLAYLIST_COLORS[0] },
+            { id: 'p2', name: 'Second spin', desc: 'A few more from the same artists.', ids: trackIds.slice(half), color: PLAYLIST_COLORS[1] },
+          ],
+          plCount: 0,
+        };
     set({
       ready: true,
       loadError: '',
       library: trackIds,
       discover: artistIds,
       genres,
-      songElo: seedElo(trackIds.filter((_, i) => i % 2 === 0).slice(0, 10)),
-      artistElo: seedElo(artistIds.slice(0, 6)),
+      ...prefs,
       cur: trackIds[0] ?? '',
       queue: trackIds,
-      playlists: [
-        { id: 'p1', name: 'Starter crate', desc: 'Well-known songs to rank first.', ids: trackIds.slice(0, half), color: PLAYLIST_COLORS[0] },
-        { id: 'p2', name: 'Second spin', desc: 'A few more from the same artists.', ids: trackIds.slice(half), color: PLAYLIST_COLORS[1] },
-      ],
-      openPl: 'p1',
+      openPl: prefs.playlists[0]?.id ?? '',
       artistId: artistIds[0] ?? '',
     });
+    autosave(!saved.exists);
   } catch (e) {
     // `npm run dev` starts the API alongside Vite, so it may need a moment.
     if (attempt < 5) {
@@ -188,6 +209,53 @@ export async function init(attempt = 0): Promise<void> {
     console.error(e);
     set({ loadError: 'Could not reach the Crate API server. Start it with npm run dev (or npm run server).' });
   }
+}
+
+/** Fields saved to the server whenever they change. */
+const SAVED = ['songElo', 'artistElo', 'playlists'] as const;
+type SavedKey = (typeof SAVED)[number];
+const SAVE_DELAY = 400;
+let autosaving = false;
+
+function saveField(key: SavedKey, s: State) {
+  if (key === 'playlists') savePlaylists(s.playlists);
+  else saveRatings(key === 'songElo' ? 'songs' : 'artists', s[key]);
+}
+
+/**
+ * Watch the saved fields and send each one to the server shortly after it
+ * changes (several votes in a row become one save). `now` also saves the
+ * current values straight away, for a first-time user's seed.
+ */
+function autosave(now: boolean) {
+  if (autosaving) return;
+  autosaving = true;
+  onSaveError(flash);
+  let last = get();
+  const timers: Partial<Record<SavedKey, number>> = {};
+  if (now) SAVED.forEach((k) => saveField(k, last));
+  const flush = () => {
+    for (const k of SAVED) {
+      if (timers[k] === undefined) continue;
+      window.clearTimeout(timers[k]);
+      timers[k] = undefined;
+      saveField(k, get());
+    }
+  };
+  store.subscribe(() => {
+    const s = get();
+    for (const k of SAVED) {
+      if (s[k] === last[k]) continue;
+      window.clearTimeout(timers[k]);
+      timers[k] = window.setTimeout(() => {
+        timers[k] = undefined;
+        saveField(k, get());
+      }, SAVE_DELAY);
+    }
+    last = s;
+  });
+  // Don't lose the last few changes when the tab closes.
+  window.addEventListener('pagehide', flush);
 }
 
 let toastTimer: number | undefined;
@@ -405,6 +473,7 @@ export function vote(win: string, lose: string) {
   if (!m || m.type !== 'rank') return;
   const key = eloKey(m.kind);
   const { elo, delta } = applyResult(s[key], win, lose);
+  saveMatchup(m.kind, win, lose);
   const focus = s.focus && s.focus.left > 1 ? { id: s.focus.id, left: s.focus.left - 1 } : null;
   const finished = !!m.id && !focus;
   const avoid = focus ? (win === focus.id ? lose : win) : null;
@@ -423,6 +492,7 @@ export function vote(win: string, lose: string) {
 export function undoVote() {
   const u = get().undo;
   if (!u) return;
+  undoMatchup();
   set({
     [u.key]: u.elo,
     undo: null,

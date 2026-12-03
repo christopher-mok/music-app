@@ -33,7 +33,7 @@ export function Profile() {
     { n: songs.length, label: 'Songs ranked' },
     { n: artists.length, label: 'Artists ranked' },
     { n: playlists.length, label: 'Playlists' },
-    { n: comps, label: 'Matchups this session' },
+    { n: comps, label: 'Matchups' },
   ];
 
   return (

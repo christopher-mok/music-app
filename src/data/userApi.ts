@@ -1,0 +1,60 @@
+import type { Elo, Kind, Playlist } from '../types';
+
+/*
+ * Client for the saved-preferences API (/api/me, see server/userRoutes.ts).
+ * Writes go through one queue so they reach the server in the order they
+ * were made (a vote and its undo must not swap places).
+ */
+
+export interface SavedState {
+  /** False until something has been saved, so the app knows to seed. */
+  exists: boolean;
+  songElo: Elo;
+  artistElo: Elo;
+  comps: number;
+  playlists: Playlist[];
+}
+
+export async function loadSaved(): Promise<SavedState> {
+  const res = await fetch('/api/me');
+  if (!res.ok) throw new Error(`/api/me failed with ${res.status}`);
+  return (await res.json()) as SavedState;
+}
+
+let queue: Promise<void> = Promise.resolve();
+let onError: (message: string) => void = () => {};
+
+/** Called with a short message when a save fails. */
+export function onSaveError(fn: (message: string) => void) {
+  onError = fn;
+}
+
+function write(method: string, path: string, body?: unknown) {
+  queue = queue.then(async () => {
+    try {
+      const json = body === undefined ? undefined : JSON.stringify(body);
+      const res = await fetch(path, {
+        method,
+        // Lets a save started as the tab closes still finish; browsers cap keepalive bodies at 64 KB.
+        keepalive: (json?.length ?? 0) < 60_000,
+        headers: json === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: json,
+      });
+      if (!res.ok) {
+        const detail = await res.json().catch(() => ({}));
+        throw new Error(`${method} ${path} failed with ${res.status}${detail.error ? `: ${detail.error}` : ''}`);
+      }
+    } catch (e) {
+      console.error(e);
+      onError('Could not save your changes.');
+    }
+  });
+}
+
+export const saveRatings = (kind: Kind, elo: Elo) => write('PUT', `/api/me/ratings/${kind}`, { elo });
+export const saveMatchup = (kind: Kind, winner: string, loser: string) => write('POST', '/api/me/matchups', { kind, winner, loser });
+export const undoMatchup = () => write('DELETE', '/api/me/matchups/last');
+export const savePlaylists = (playlists: Playlist[]) => write('PUT', '/api/me/playlists', { playlists });
+
+/** Resolves once every queued write has finished (used by tests and before reloads). */
+export const flushSaves = () => queue;

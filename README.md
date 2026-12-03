@@ -13,12 +13,13 @@ npm run dev
 
 Open http://localhost:5173. The API runs on port 8787 (change it with `API_PORT`).
 
-`npm run build` type-checks `src/` and builds the front end; `server/` is not type-checked. To try the build, run `npm run server` and `npm run preview` in two terminals.
+`npm run build` type-checks `src/` and builds the front end; `server/` is not type-checked. `npm test` runs the server tests. To try the build, run `npm run server` and `npm run preview` in two terminals.
 
 ## Code
 
 - `src/`: React app. State and actions are in `state/crate.ts`.
 - `server/index.ts`: Express API for the catalogue and preview links.
+- `server/userStore.ts`, `server/userRoutes.ts`: saved ratings, matchups and playlists (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
 - `music_data/`: Python data pipeline, its databases, and the bundle the server reads.
 
 ## Visualizer
@@ -29,8 +30,7 @@ Use the arrow keys to change preset, `H` to hold, `B` to browse, `F` for fullscr
 
 ## Not real yet
 
-- Ratings and playlists reset on reload.
-- There are no accounts. The user is hard-coded and starts with some items already ranked.
+- There are no accounts. Everyone shares one saved user (`currentUser` in `server/userRoutes.ts`), who starts with some items already ranked.
 - Recommendations are random picks plus keyword matching, and ignore your ratings.
 - The profile's "Rank on Crate" is a made-up formula.
 - Cover art is generated.
