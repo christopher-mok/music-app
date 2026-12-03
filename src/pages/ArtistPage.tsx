@@ -1,4 +1,5 @@
 import { Avatar } from '../components/Cover';
+import { ScorePicker } from '../components/ScorePicker';
 import { SongRow } from '../components/SongRow';
 import { artistOf, isPlayable, tracksByArtist } from '../data/catalog';
 import { score } from '../lib/elo';
@@ -21,8 +22,8 @@ export function ArtistPage() {
           <h1>{artist.name}</h1>
           <span className="strong small">
             {ranked
-              ? `Your #${order(artistElo).indexOf(artistId) + 1} artist · score ${score(artistElo[artistId])}`
-              : 'Not ranked yet'}
+              ? `Your #${order(artistElo).indexOf(artistId) + 1} artist in matchups · score ${score(artistElo[artistId])}`
+              : 'Not ranked in matchups yet'}
           </span>
           <div className="actions">
             <button className="btn btn-primary" disabled={!playable.length} onClick={() => playTrack(playable[0], playable)}>
@@ -32,6 +33,7 @@ export function ArtistPage() {
               {ranked ? 'Re-rank artist' : 'Rank artist'}
             </button>
           </div>
+          <ScorePicker kind="artists" id={artistId} />
         </div>
       </header>
       <section className="list">

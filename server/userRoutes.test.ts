@@ -47,6 +47,8 @@ async function call(method: string, path: string, body?: unknown) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
+const EMPTY = { exists: false, songElo: {}, artistElo: {}, songScores: {}, artistScores: {}, comps: 0, playlists: [] };
+
 const playlist = (over: Record<string, unknown> = {}) => ({
   id: 'u1', name: 'Mine', desc: 'Made by you', color: '#35607E', ids: ['1', '2'], ...over,
 });
@@ -55,7 +57,7 @@ describe('GET /api/me', () => {
   test('a new user has nothing saved', async () => {
     const r = await call('GET', '');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { exists: false, songElo: {}, artistElo: {}, comps: 0, playlists: [] });
+    assert.deepEqual(r.body, EMPTY);
   });
 });
 
@@ -104,6 +106,61 @@ describe('ratings', () => {
     const r = await call('PUT', '/ratings/songs', '{ not json');
     assert.equal(r.status, 400);
     assert.match(r.body.error, /JSON/);
+  });
+});
+
+describe('0-10 scores (US2)', () => {
+  test('a score is saved and comes back', async () => {
+    assert.equal((await call('PUT', '/scores/artists/a', { score: 8 })).status, 204);
+    assert.equal((await call('PUT', '/scores/songs/1', { score: 0 })).status, 204);
+    const r = await call('GET', '');
+    assert.equal(r.body.exists, true);
+    assert.deepEqual(r.body.artistScores, { a: 8 });
+    assert.deepEqual(r.body.songScores, { '1': 0 });
+  });
+
+  test('changing a score replaces the old one', async () => {
+    await call('PUT', '/scores/artists/a', { score: 3 });
+    await call('PUT', '/scores/artists/a', { score: 10 });
+    assert.deepEqual((await call('GET', '')).body.artistScores, { a: 10 });
+  });
+
+  test('scores and Elo ratings do not affect each other', async () => {
+    await call('PUT', '/ratings/artists', { elo: { a: 1600 } });
+    await call('PUT', '/scores/artists/a', { score: 2 });
+    await call('PUT', '/ratings/artists', { elo: {} });
+    const r = await call('GET', '');
+    assert.deepEqual(r.body.artistElo, {});
+    assert.deepEqual(r.body.artistScores, { a: 2 });
+  });
+
+  test('a score can be cleared', async () => {
+    await call('PUT', '/scores/songs/1', { score: 7 });
+    assert.equal((await call('DELETE', '/scores/songs/1')).status, 204);
+    assert.deepEqual((await call('GET', '')).body.songScores, {});
+    assert.equal((await call('DELETE', '/scores/songs/1')).status, 404);
+  });
+
+  for (const [name, path, body] of [
+    ['below 0', '/scores/artists/a', { score: -1 }],
+    ['above 10', '/scores/artists/a', { score: 11 }],
+    ['a fraction', '/scores/artists/a', { score: 7.5 }],
+    ['a string', '/scores/artists/a', { score: '8' }],
+    ['a missing score', '/scores/artists/a', {}],
+    ['an unknown artist', '/scores/artists/nope', { score: 5 }],
+    ['an unknown song', '/scores/songs/999', { score: 5 }],
+    ['an unknown kind', '/scores/albums/a', { score: 5 }],
+  ] as const) {
+    test(`rejects ${name}`, async () => {
+      const r = await call('PUT', path, body);
+      assert.equal(r.status, 400);
+      assert.equal(typeof r.body.error, 'string');
+      assert.equal((await call('GET', '')).body.exists, false, 'nothing is saved');
+    });
+  }
+
+  test('the database itself refuses out-of-range scores', () => {
+    assert.throws(() => store.setScore('local', 'artists', 'a', 11));
   });
 });
 
@@ -181,16 +238,18 @@ describe('reset and users', () => {
     await call('PUT', '/ratings/songs', { elo: { '1': 1500 } });
     await call('POST', '/matchups', { kind: 'songs', winner: '1', loser: '2' });
     await call('PUT', '/playlists', { playlists: [playlist()] });
+    await call('PUT', '/scores/artists/a', { score: 9 });
     assert.equal((await call('DELETE', '')).status, 204);
-    assert.deepEqual((await call('GET', '')).body, { exists: false, songElo: {}, artistElo: {}, comps: 0, playlists: [] });
+    assert.deepEqual((await call('GET', '')).body, EMPTY);
   });
 
   test('one user cannot see another user\'s data', () => {
     store.replaceRatings('someone-else', 'songs', { '1': 1700 });
     store.addMatchup('someone-else', 'songs', '1', '2');
     store.replacePlaylists('someone-else', [playlist()]);
+    store.setScore('someone-else', 'artists', 'a', 9);
     const mine = store.getState('local');
-    assert.deepEqual(mine, { exists: false, songElo: {}, artistElo: {}, comps: 0, playlists: [] });
+    assert.deepEqual(mine, EMPTY);
     assert.equal(store.deleteLastMatchup('local'), false, 'undo does not touch the other user');
     assert.equal(store.getState('someone-else').comps, 1);
   });

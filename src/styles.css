@@ -359,6 +359,55 @@ input[type='range'] {
   color: #fff;
 }
 
+/* The user's own 0-10 rating (ScorePicker). */
+.score-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.score-picker-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.score-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.score-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-btn:hover {
+  background: var(--hover);
+}
+
+.score-btn[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.score-clear {
+  margin-left: 4px;
+}
+
 .card {
   border: 1px solid var(--line);
   transition: transform 0.1s ease-out, border-color 0.15s ease;
@@ -1148,6 +1197,14 @@ input[type='range'] {
 
 .menu-section .eyebrow {
   padding: 0 12px 4px;
+}
+
+.score-menu {
+  padding: 12px 12px 4px;
+}
+
+.score-menu .eyebrow {
+  padding: 0;
 }
 
 .menu-state {

@@ -37,6 +37,9 @@ export interface Playlist {
 
 export type Elo = Record<string, number>;
 
+/** Item id -> the user's own 0-10 score (US2). Separate from Elo. */
+export type Scores = Record<string, number>;
+
 export type Screen = 'home' | 'recs' | 'ratings' | 'playlists' | 'playlist' | 'artist' | 'profile';
 
 export type Modal =

@@ -9,12 +9,12 @@ import {
   markUnplayable,
   trackOf,
 } from '../data/catalog';
-import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, undoMatchup } from '../data/userApi';
+import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, undoMatchup } from '../data/userApi';
 import { PLACEMENT_ROUNDS, applyResult, pickPair } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { generatePlaylist, spinSong } from '../lib/recommend';
 import { rand } from '../lib/util';
-import type { Duel, Elo, Kind, Modal, Playlist, Rec, Screen } from '../types';
+import type { Duel, Elo, Kind, Modal, Playlist, Rec, Scores, Screen } from '../types';
 import { createStore, useStore } from './store';
 
 /*
@@ -29,6 +29,7 @@ interface Focus {
 }
 
 type EloKey = 'songElo' | 'artistElo';
+type ScoreKey = 'songScores' | 'artistScores';
 
 interface UndoSnapshot {
   key: EloKey;
@@ -61,6 +62,9 @@ export interface State {
   /* ratings */
   songElo: Elo;
   artistElo: Elo;
+  /** The user's own 0-10 scores (US2), set directly and saved straight away. */
+  songScores: Scores;
+  artistScores: Scores;
   comps: number;
   /** The row that moved most recently, outlined on the Ratings page. */
   hl: { kind: Kind; id: string } | null;
@@ -110,6 +114,8 @@ const initial: State = {
   visualizer: false,
   songElo: {},
   artistElo: {},
+  songScores: {},
+  artistScores: {},
   comps: 0,
   hl: null,
   rateTab: 'songs',
@@ -148,6 +154,7 @@ export const useLen = () => useStore(posStore, (s) => s.len);
 const { get, set } = store;
 
 export const eloKey = (kind: Kind): EloKey => (kind === 'songs' ? 'songElo' : 'artistElo');
+export const scoreKey = (kind: Kind): ScoreKey => (kind === 'songs' ? 'songScores' : 'artistScores');
 export const labelOf = (kind: Kind, id: string) => (kind === 'songs' ? trackOf(id).title : artistOf(id).name);
 
 /* ------------------------------------------------------------------- startup */
@@ -169,10 +176,12 @@ export async function init(attempt = 0): Promise<void> {
   try {
     const [{ artistIds, trackIds }, genres, saved] = await Promise.all([loadSeed(), loadGenres(), loadSaved()]);
     const half = Math.ceil(trackIds.length / 2);
-    const prefs: Pick<State, 'songElo' | 'artistElo' | 'comps' | 'playlists' | 'plCount'> = saved.exists
+    const prefs: Pick<State, 'songElo' | 'artistElo' | 'songScores' | 'artistScores' | 'comps' | 'playlists' | 'plCount'> = saved.exists
       ? {
           songElo: saved.songElo,
           artistElo: saved.artistElo,
+          songScores: saved.songScores,
+          artistScores: saved.artistScores,
           comps: saved.comps,
           playlists: saved.playlists,
           plCount: highestUserPlaylist(saved.playlists),
@@ -180,6 +189,8 @@ export async function init(attempt = 0): Promise<void> {
       : {
           songElo: seedElo(trackIds.filter((_, i) => i % 2 === 0).slice(0, 10)),
           artistElo: seedElo(artistIds.slice(0, 6)),
+          songScores: {},
+          artistScores: {},
           comps: 0,
           playlists: [
             { id: 'p1', name: 'Starter crate', desc: 'Well-known songs to rank first.', ids: trackIds.slice(0, half), color: PLAYLIST_COLORS[0] },
@@ -510,6 +521,20 @@ export function skipDuel() {
   const m = s.modal;
   if (!m || m.type !== 'rank') return;
   set({ duel: pickPair(s[eloKey(m.kind)], s.focus ? s.focus.id : null, null) });
+}
+
+/* -------------------------------------------------------------- 0-10 scores */
+
+/** Give a song or artist the user's own 0-10 score, or clear it with null. Saved immediately. */
+export function setScore(kind: Kind, id: string, score: number | null) {
+  const key = scoreKey(kind);
+  const current = get()[key];
+  if ((current[id] ?? null) === score) return;
+  const next = { ...current };
+  if (score === null) delete next[id];
+  else next[id] = score;
+  set({ [key]: next } as Partial<State>);
+  saveScore(kind, id, score);
 }
 
 /* -------------------------------------------------------------------- popups */

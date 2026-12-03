@@ -24,6 +24,7 @@ import {
 } from '../state/crate';
 import type { Kind, Modal } from '../types';
 import { Icon } from './Icon';
+import { ScorePicker } from './ScorePicker';
 import { SongRow } from './SongRow';
 
 /** Blurred backdrop + centred panel. Closes on backdrop click, the X, or Escape. */
@@ -169,6 +170,9 @@ function SongMenu({ id }: { id: string }) {
           {id in songElo ? `Re-rank (score ${score(songElo[id])})` : 'Rank this song'}
         </button>
         <button onClick={() => openArtist(artist.id)}>Go to {artist.name}</button>
+      </div>
+      <div className="menu-section score-menu">
+        <ScorePicker kind="songs" id={id} />
       </div>
       <div className="menu menu-section">
         <span className="eyebrow">Playlists</span>

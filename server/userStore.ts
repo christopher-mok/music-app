@@ -1,6 +1,6 @@
 /*
  * Saved user data (US6): Elo ratings, the head-to-head matchups behind them,
- * and playlists. Kept in its own writable SQLite file, apart from the
+ * 0-10 scores the user gives directly (US2), and playlists. Kept in its own writable SQLite file, apart from the
  * read-only catalogue in music_data/api_bundle/music.db.
  *
  * Every table is keyed by user_id. There are no accounts yet, so the server
@@ -13,6 +13,11 @@ export type Kind = 'songs' | 'artists';
 export const KINDS: readonly Kind[] = ['songs', 'artists'];
 
 export type Elo = Record<string, number>;
+/** Item id -> the user's own 0-10 score. Separate from Elo: neither changes the other. */
+export type Scores = Record<string, number>;
+
+export const SCORE_MIN = 0;
+export const SCORE_MAX = 10;
 
 export interface Playlist {
   id: string;
@@ -27,6 +32,8 @@ export interface UserState {
   exists: boolean;
   songElo: Elo;
   artistElo: Elo;
+  songScores: Scores;
+  artistScores: Scores;
   /** Number of head-to-head matchups the user has answered. */
   comps: number;
   playlists: Playlist[];
@@ -42,6 +49,14 @@ CREATE TABLE IF NOT EXISTS ratings (
   kind       TEXT NOT NULL CHECK (kind IN ('songs', 'artists')),
   item_id    TEXT NOT NULL,
   elo        REAL NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, kind, item_id)
+);
+CREATE TABLE IF NOT EXISTS scores (
+  user_id    TEXT NOT NULL REFERENCES users(id),
+  kind       TEXT NOT NULL CHECK (kind IN ('songs', 'artists')),
+  item_id    TEXT NOT NULL,
+  score      INTEGER NOT NULL CHECK (score BETWEEN 0 AND 10),
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (user_id, kind, item_id)
 );
@@ -112,6 +127,13 @@ export class UserStore {
     const artistElo: Elo = {};
     for (const r of ratings) (r.kind === 'songs' ? songElo : artistElo)[r.item_id] = r.elo;
 
+    const scoreRows = this.db
+      .prepare('SELECT kind, item_id, score FROM scores WHERE user_id = ?')
+      .all(userId) as { kind: Kind; item_id: string; score: number }[];
+    const songScores: Scores = {};
+    const artistScores: Scores = {};
+    for (const r of scoreRows) (r.kind === 'songs' ? songScores : artistScores)[r.item_id] = r.score;
+
     const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM matchups WHERE user_id = ?').get(userId) as { n: number };
 
     const pls = this.db
@@ -128,7 +150,7 @@ export class UserStore {
     }
     const playlists = pls.map((p) => ({ id: p.id, name: p.name, desc: p.descr, color: p.color, ids: byPl.get(p.id) ?? [] }));
 
-    return { exists, songElo, artistElo, comps: n, playlists };
+    return { exists, songElo, artistElo, songScores, artistScores, comps: n, playlists };
   }
 
   /** Replace one kind's whole rating table (ratings are small, and undo can remove entries). */
@@ -139,6 +161,25 @@ export class UserStore {
       const ins = this.db.prepare('INSERT INTO ratings (user_id, kind, item_id, elo) VALUES (?, ?, ?, ?)');
       for (const [id, value] of Object.entries(elo)) ins.run(userId, kind, id, value);
     });
+  }
+
+  /** Give an item a 0-10 score, replacing any earlier one. */
+  setScore(userId: string, kind: Kind, itemId: string, score: number) {
+    this.tx(() => {
+      this.ensureUser(userId);
+      this.db
+        .prepare(
+          `INSERT INTO scores (user_id, kind, item_id, score) VALUES (?, ?, ?, ?)
+           ON CONFLICT (user_id, kind, item_id) DO UPDATE SET score = excluded.score, updated_at = CURRENT_TIMESTAMP`,
+        )
+        .run(userId, kind, itemId, score);
+    });
+  }
+
+  /** Remove an item's score. Returns false if it had none. */
+  clearScore(userId: string, kind: Kind, itemId: string): boolean {
+    const r = this.db.prepare('DELETE FROM scores WHERE user_id = ? AND kind = ? AND item_id = ?').run(userId, kind, itemId);
+    return r.changes > 0;
   }
 
   /** Record one head-to-head result. Returns its id. */
@@ -181,7 +222,7 @@ export class UserStore {
   /** Forget everything saved for a user (used by "reset" and tests). */
   reset(userId: string) {
     this.tx(() => {
-      for (const t of ['playlist_tracks', 'playlists', 'matchups', 'ratings']) {
+      for (const t of ['playlist_tracks', 'playlists', 'matchups', 'scores', 'ratings']) {
         this.db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
       }
       this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);

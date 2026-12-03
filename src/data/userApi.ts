@@ -1,4 +1,4 @@
-import type { Elo, Kind, Playlist } from '../types';
+import type { Elo, Kind, Playlist, Scores } from '../types';
 
 /*
  * Client for the saved-preferences API (/api/me, see server/userRoutes.ts).
@@ -11,6 +11,8 @@ export interface SavedState {
   exists: boolean;
   songElo: Elo;
   artistElo: Elo;
+  songScores: Scores;
+  artistScores: Scores;
   comps: number;
   playlists: Playlist[];
 }
@@ -52,6 +54,11 @@ function write(method: string, path: string, body?: unknown) {
 }
 
 export const saveRatings = (kind: Kind, elo: Elo) => write('PUT', `/api/me/ratings/${kind}`, { elo });
+/** Save a 0-10 score, or remove it with null. */
+export const saveScore = (kind: Kind, id: string, score: number | null) =>
+  score === null
+    ? write('DELETE', `/api/me/scores/${kind}/${encodeURIComponent(id)}`)
+    : write('PUT', `/api/me/scores/${kind}/${encodeURIComponent(id)}`, { score });
 export const saveMatchup = (kind: Kind, winner: string, loser: string) => write('POST', '/api/me/matchups', { kind, winner, loser });
 export const undoMatchup = () => write('DELETE', '/api/me/matchups/last');
 export const savePlaylists = (playlists: Playlist[]) => write('PUT', '/api/me/playlists', { playlists });

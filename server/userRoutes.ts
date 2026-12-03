@@ -3,7 +3,7 @@
  * playlists. Input is validated here; storage lives in userStore.ts.
  */
 import express, { type Request, type Response, Router } from 'express';
-import { KINDS, type Elo, type Kind, type Playlist, UserStore } from './userStore';
+import { KINDS, type Elo, type Kind, type Playlist, SCORE_MAX, SCORE_MIN, UserStore } from './userStore';
 
 /** Checks that catalogue ids exist. Returns the ids that do NOT. */
 export interface Catalogue {
@@ -110,6 +110,27 @@ export function userRoutes(store: UserStore, cat: Catalogue): Router {
     const { kind } = req.params;
     if (!isKind(kind)) return fail('kind must be songs or artists');
     store.replaceRatings(currentUser(req), kind, parseElo(cat, kind, req.body));
+    res.status(204).end();
+  }));
+
+  /** Give one item a 0-10 score (whole numbers): body { score }. */
+  r.put('/scores/:kind/:id', route((req, res) => {
+    const { kind, id } = req.params;
+    if (!isKind(kind)) return fail('kind must be songs or artists');
+    const score = isObject(req.body) ? req.body.score : undefined;
+    if (typeof score !== 'number' || !Number.isInteger(score) || score < SCORE_MIN || score > SCORE_MAX) {
+      fail(`score must be a whole number from ${SCORE_MIN} to ${SCORE_MAX}`);
+    }
+    checkIds(cat, kind, [id]);
+    store.setScore(currentUser(req), kind, id, score as number);
+    res.status(204).end();
+  }));
+
+  /** Remove one item's score. */
+  r.delete('/scores/:kind/:id', route((req, res) => {
+    const { kind, id } = req.params;
+    if (!isKind(kind)) return fail('kind must be songs or artists');
+    if (!store.clearScore(currentUser(req), kind, id)) return res.status(404).json({ error: 'no score to remove' });
     res.status(204).end();
   }));
 
