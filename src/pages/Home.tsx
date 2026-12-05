@@ -41,10 +41,10 @@ export function Home() {
           <h2 className="lead-title">{unranked.length ? `${plural(unranked.length, 'song')} left to rank` : 'Everything is ranked'}</h2>
           <p className="muted">
             {unranked.length
-              ? 'Each one takes a first impression and three quick matchups.'
+              ? 'Each one takes a first impression and a few quick matchups.'
               : 'More head-to-head matchups will sharpen the order.'}
           </p>
-          <button className="btn btn-primary btn-large" onClick={() => openRank('songs', unranked[0] ?? null)}>
+          <button className="btn btn-primary btn-large" onClick={() => openRank('songs', unranked[0] ?? null, true)}>
             {unranked.length ? 'Start ranking' : 'Keep ranking'}
           </button>
         </section>

@@ -43,7 +43,15 @@ export type Scores = Record<string, number>;
 export type Screen = 'home' | 'recs' | 'ratings' | 'playlists' | 'playlist' | 'artist' | 'profile';
 
 export type Modal =
-  | { type: 'rank'; kind: Kind; id: string | null; stage: 'seed' | 'duel' | 'done'; votes: number }
+  | {
+      type: 'rank';
+      kind: Kind;
+      id: string | null;
+      stage: 'seed' | 'duel' | 'done';
+      votes: number;
+      /** Working through the unranked songs: finishing one opens the next. */
+      backlog?: boolean;
+    }
   | { type: 'song'; id: string }
   | { type: 'queue' }
   | { type: 'plname'; mode: 'create' | 'rename'; plId?: string };

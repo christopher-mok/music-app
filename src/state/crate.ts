@@ -10,7 +10,7 @@ import {
   trackOf,
 } from '../data/catalog';
 import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, undoMatchup } from '../data/userApi';
-import { PLACEMENT_ROUNDS, applyResult, pickPair } from '../lib/elo';
+import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { generatePlaylist, spinSong } from '../lib/recommend';
 import { rand } from '../lib/util';
@@ -23,11 +23,6 @@ import { createStore, useStore } from './store';
  * (screen, queue, search) starts fresh on each load.
  */
 
-interface Focus {
-  id: string;
-  left: number;
-}
-
 type EloKey = 'songElo' | 'artistElo';
 type ScoreKey = 'songScores' | 'artistScores';
 
@@ -35,7 +30,7 @@ interface UndoSnapshot {
   key: EloKey;
   elo: Elo;
   duel: Duel | null;
-  focus: Focus | null;
+  focus: Placement | null;
   modal: Modal | null;
   note: string;
   comps: number;
@@ -72,9 +67,11 @@ export interface State {
   /* popups + the ranking flow inside them */
   modal: Modal | null;
   duel: Duel | null;
-  focus: Focus | null;
+  focus: Placement | null;
   note: string;
   undo: UndoSnapshot | null;
+  /** The song just placed while working through the backlog, shown above the next one's question. */
+  lastRanked: { id: string; votes: number } | null;
   /* startup */
   /** True once the seed has loaded. */
   ready: boolean;
@@ -124,6 +121,7 @@ const initial: State = {
   focus: null,
   note: '',
   undo: null,
+  lastRanked: null,
   ready: false,
   loadError: '',
   library: [],
@@ -442,40 +440,58 @@ export function upcoming(s: State): string[] {
 
 /* ------------------------------------------------------------------- ranking */
 
-const RANK_RESET = { focus: null, duel: null, note: '', undo: null };
+const RANK_RESET = { focus: null, duel: null, note: '', undo: null, lastRanked: null };
+
+/** The placement's current comparison, on a random side. */
+const duelFor = (p: Placement): Duel => (Math.random() < 0.5 ? { a: p.id, b: opponent(p) } : { a: opponent(p), b: p.id });
 
 /**
- * Open the ranking popup. With an id: a new item first gets a first-impression
- * question, then three placement matchups. Without an id: endless matchups.
+ * State changes that end a placement: the item takes its slot and the popup
+ * shows the result. In a backlog run with songs left, the popup goes straight
+ * to the next song instead, with the result shown above its question.
  */
-export function openRank(kind: Kind, id: string | null) {
-  const elo = get()[eloKey(kind)];
-  if (id && !(id in elo)) {
-    set({ ...RANK_RESET, modal: { type: 'rank', kind, id, stage: 'seed', votes: 0 } });
-    return;
-  }
-  set({
-    ...RANK_RESET,
-    modal: { type: 'rank', kind, id, stage: 'duel', votes: 0 },
-    focus: id ? { id, left: PLACEMENT_ROUNDS } : null,
-    duel: pickPair(elo, id, null),
-  });
+function finish(s: State, m: Extract<Modal, { type: 'rank' }>, p: Placement): Partial<State> {
+  const key = eloKey(m.kind);
+  const elo = place(s[key], p);
+  const next = m.backlog ? s.library.find((id) => !(id in elo)) : undefined;
+  return {
+    [key]: elo,
+    focus: null,
+    duel: null,
+    note: '',
+    hl: { kind: m.kind, id: p.id },
+    lastRanked: next ? { id: p.id, votes: m.votes } : null,
+    modal: next ? { ...m, id: next, stage: 'seed', votes: 0 } : { ...m, stage: 'done' },
+  } as Partial<State>;
 }
 
-/** Answer the first-impression question: enter the item at `start` and begin matchups. */
-export function seedRank(start: number) {
+/**
+ * Open the ranking popup. With an id: ask for a first impression (the
+ * bucket), then place the item in that bucket by binary search. Re-ranking
+ * asks again, and the item keeps its old place until the new one is found.
+ * Without an id: endless matchups between items already ranked.
+ */
+export function openRank(kind: Kind, id: string | null, backlog = false) {
+  if (id) {
+    set({ ...RANK_RESET, modal: { type: 'rank', kind, id, stage: 'seed', votes: 0, backlog } });
+    return;
+  }
+  const elo = get()[eloKey(kind)];
+  if (Object.keys(elo).length < 2) return flash(`Rank at least two ${kind} first.`);
+  set({ ...RANK_RESET, modal: { type: 'rank', kind, id, stage: 'duel', votes: 0 }, duel: pickPair(elo, null) });
+}
+
+/** Answer the first-impression question and start comparing inside that bucket. */
+export function seedRank(bucket: Bucket) {
   const s = get();
   const m = s.modal;
   if (!m || m.type !== 'rank' || !m.id) return;
-  const key = eloKey(m.kind);
-  const elo = { ...s[key], [m.id]: start };
-  set({
-    [key]: elo,
-    modal: { ...m, stage: 'duel' },
-    focus: { id: m.id, left: PLACEMENT_ROUNDS },
-    duel: pickPair(elo, m.id, null),
-    hl: { kind: m.kind, id: m.id },
-  } as Partial<State>);
+  const p = startPlacement(s[eloKey(m.kind)], m.id, bucket);
+  // Moving on: the previous song's result goes away, and its last pick can no longer be undone.
+  const moved = { lastRanked: null, undo: null };
+  // An empty bucket needs no comparisons.
+  if (placed(p)) set({ ...moved, ...finish(s, m, p) });
+  else set({ ...moved, modal: { ...m, stage: 'duel' }, focus: p, duel: duelFor(p) });
 }
 
 export function vote(win: string, lose: string) {
@@ -483,20 +499,28 @@ export function vote(win: string, lose: string) {
   const m = s.modal;
   if (!m || m.type !== 'rank') return;
   const key = eloKey(m.kind);
-  const { elo, delta } = applyResult(s[key], win, lose);
   saveMatchup(m.kind, win, lose);
-  const focus = s.focus && s.focus.left > 1 ? { id: s.focus.id, left: s.focus.left - 1 } : null;
-  const finished = !!m.id && !focus;
-  const avoid = focus ? (win === focus.id ? lose : win) : null;
-  set({
-    [key]: elo,
+  const voted = {
     undo: { key, elo: s[key], duel: s.duel, focus: s.focus, modal: m, note: s.note, comps: s.comps, hl: s.hl },
     comps: s.comps + 1,
-    focus,
-    hl: { kind: m.kind, id: m.id ?? win },
+  };
+  const counted = { ...m, votes: m.votes + 1 };
+
+  if (s.focus) {
+    const p = stepPlacement(s.focus, win === s.focus.id);
+    if (placed(p)) set({ ...voted, ...finish(s, counted, p) });
+    else set({ ...voted, focus: p, duel: duelFor(p), modal: counted });
+    return;
+  }
+
+  const { elo, delta } = applyResult(s[key], win, lose);
+  set({
+    ...voted,
+    [key]: elo,
+    hl: { kind: m.kind, id: win },
     note: `${labelOf(m.kind, win)} +${delta}  ·  ${labelOf(m.kind, lose)} −${delta}`,
-    duel: finished ? null : pickPair(elo, focus ? focus.id : null, avoid),
-    modal: { ...m, votes: m.votes + 1, stage: finished ? 'done' : 'duel' },
+    duel: pickPair(elo, null),
+    modal: counted,
   } as Partial<State>);
 }
 
@@ -507,6 +531,7 @@ export function undoVote() {
   set({
     [u.key]: u.elo,
     undo: null,
+    lastRanked: null,
     duel: u.duel,
     focus: u.focus,
     modal: u.modal,
@@ -516,11 +541,14 @@ export function undoVote() {
   } as Partial<State>);
 }
 
+/** "Too close": while placing, settle next to the current opponent; otherwise deal another pair. */
 export function skipDuel() {
   const s = get();
   const m = s.modal;
   if (!m || m.type !== 'rank') return;
-  set({ duel: pickPair(s[eloKey(m.kind)], s.focus ? s.focus.id : null, null) });
+  // No matchup is saved for a skip, so there is nothing for undo to take back.
+  if (s.focus) set({ ...finish(s, m, settleHere(s.focus)), undo: null });
+  else set({ duel: pickPair(s[eloKey(m.kind)], s.duel ? rand([s.duel.a, s.duel.b]) : null) });
 }
 
 /* -------------------------------------------------------------- 0-10 scores */
@@ -546,7 +574,7 @@ export const openRenamePlaylist = (plId: string) => set({ modal: { type: 'plname
 
 export function closeModal(toRatings = false) {
   const m = get().modal;
-  set({ modal: null, focus: null, duel: null, undo: null });
+  set({ modal: null, focus: null, duel: null, undo: null, lastRanked: null });
   if (toRatings && m && m.type === 'rank') showRatings(m.kind);
 }
 

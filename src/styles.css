@@ -1132,6 +1132,32 @@ input[type='range'] {
   font-size: 16px;
   font-weight: 600;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.ranked-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.ranked-banner-text {
+  flex: 1 1 220px;
+}
+
+.seed-range {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .duel {

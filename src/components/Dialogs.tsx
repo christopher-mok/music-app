@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { artistOf, trackOf } from '../data/catalog';
-import { PLACEMENT_ROUNDS, SEED, score } from '../lib/elo';
+import { BANDS, BUCKETS, bucketOf, picksLeft, score } from '../lib/elo';
 import { mark, order } from '../lib/util';
 import {
   closeModal,
@@ -28,7 +28,7 @@ import { ScorePicker } from './ScorePicker';
 import { SongRow } from './SongRow';
 
 /** Blurred backdrop + centred panel. Closes on backdrop click, the X, or Escape. */
-function Shell({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
+function Shell({ eyebrow, title, banner, children }: { eyebrow: string; title: string; banner?: ReactNode; children: ReactNode }) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     close.current?.focus();
@@ -38,6 +38,7 @@ function Shell({ eyebrow, title, children }: { eyebrow: string; title: string; c
     <div className="modal" onKeyDown={(e) => e.key === 'Escape' && closeModal()}>
       <button className="modal-backdrop fade" onClick={() => closeModal()} aria-label="Close" />
       <div className="modal-panel pop" role="dialog" aria-modal="true" aria-label={title}>
+        {banner}
         <div className="modal-head">
           <div className="modal-titles">
             <span className="eyebrow">{eyebrow}</span>
@@ -82,24 +83,49 @@ function RankDialog({ modal }: { modal: Extract<Modal, { type: 'rank' }> }) {
       ? 'First impression'
       : stage === 'done'
         ? 'Ranked'
-        : id
-          ? `Matchup ${Math.min(PLACEMENT_ROUNDS, votes + 1)} of ${PLACEMENT_ROUNDS}`
+        : s.focus
+          ? `Matchup ${votes + 1} of up to ${votes + picksLeft(s.focus)}`
           : `Matchup ${votes + 1}`;
+  const current = id && id in elo ? bucketOf(elo[id]) : null;
   const undo = s.undo && (
     <button className="btn btn-outline" onClick={undoVote}>
       Undo last pick
     </button>
   );
 
+  const last = s.lastRanked;
+  const banner = last && stage === 'seed' && (
+    <div className="ranked-banner" role="status">
+      <span className="ranked-banner-text">
+        <strong>{labelOf(kind, last.id)}</strong> is #{order(elo).indexOf(last.id) + 1} of {Object.keys(elo).length} {kind}, score{' '}
+        {score(elo[last.id])}.
+      </span>
+      {s.undo && (
+        <button className="btn-link" onClick={undoVote}>
+          Undo
+        </button>
+      )}
+      <button className="btn-link" onClick={() => closeModal(true)}>
+        See ranking
+      </button>
+    </div>
+  );
+
   return (
-    <Shell eyebrow={eyebrow} title={title}>
+    <Shell eyebrow={banner ? 'Next up · first impression' : eyebrow} title={title} banner={banner}>
       {stage === 'seed' && (
         <>
-          <p className="muted">How was it? This sets where the matchups start.</p>
+          <p className="muted">How was it? It will be compared with others you felt the same way about.</p>
           <div className="seed-options">
-            <button className="card" onClick={() => seedRank(SEED.loved)}>Loved it</button>
-            <button className="card" onClick={() => seedRank(SEED.fine)}>It was fine</button>
-            <button className="card" onClick={() => seedRank(SEED.no)}>Not for me</button>
+            {BUCKETS.map((b) => (
+              <button key={b} className="card" onClick={() => seedRank(b)}>
+                <span>{BANDS[b].label}</span>
+                <span className="seed-range">
+                  {BANDS[b].lo.toFixed(1)}–{BANDS[b].hi.toFixed(1)}
+                  {current === b && ' · now'}
+                </span>
+              </button>
+            ))}
           </div>
         </>
       )}
@@ -111,10 +137,14 @@ function RankDialog({ modal }: { modal: Extract<Modal, { type: 'rank' }> }) {
             <DuelCard kind={kind} id={s.duel.a} other={s.duel.b} />
             <DuelCard kind={kind} id={s.duel.b} other={s.duel.a} />
           </div>
-          <p className="muted small">{s.note || 'Close any time. Finished matchups are kept.'}</p>
+          <p className="muted small">
+            {s.focus
+              ? `Each pick halves the search. Closing now leaves it ${current ? 'where it was' : 'unranked'}.`
+              : s.note || 'Close any time. Finished matchups are kept.'}
+          </p>
           <div className="actions">
             <button className="btn btn-outline" onClick={skipDuel}>
-              Too close, skip
+              {s.focus ? 'Too close, put it here' : 'Too close, skip'}
             </button>
             {undo}
             {!id && (
@@ -130,7 +160,7 @@ function RankDialog({ modal }: { modal: Extract<Modal, { type: 'rank' }> }) {
         <>
           <p className="result">
             {labelOf(kind, id)} is now #{order(elo).indexOf(id) + 1} of {Object.keys(elo).length} {kind}, with a score of{' '}
-            {score(elo[id])}.
+            {score(elo[id])}{votes ? ` after ${votes} ${votes === 1 ? 'pick' : 'picks'}` : ''}.
           </p>
           <div className="actions">
             <button className="btn btn-primary" onClick={() => closeModal()}>
