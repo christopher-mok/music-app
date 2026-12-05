@@ -1,0 +1,301 @@
+/*
+ * Tests for the recommender (US4, US5) over a small fake catalogue, so the
+ * expected answers can be worked out by hand. Run with `npm test`.
+ */
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import express from 'express';
+import {
+  type Signal,
+  type SimSource,
+  PLAYLIST_LENGTH,
+  rank,
+  recommendPlaylist,
+  recommendRoutes,
+  recommendSong,
+  seedsOf,
+  whyOf,
+} from './recommend';
+import { type UserState, UserStore } from './userStore';
+
+/* ------------------------------------------------------------ fake data */
+
+const ARTISTS: Record<string, { name: string; genres: string[]; popularity: number }> = {
+  rock1: { name: 'Rock One', genres: ['rock'], popularity: 0.5 },
+  rock2: { name: 'Rock Two', genres: ['rock'], popularity: 0.5 },
+  rock3: { name: 'Rock Three', genres: ['rock', 'shoegaze'], popularity: 0.5 },
+  rock4: { name: 'Rock Four', genres: ['rock'], popularity: 0.1 },
+  rock5: { name: 'Rock Five', genres: ['rock', 'shoegaze'], popularity: 0.1 },
+  jazz1: { name: 'Jazz One', genres: ['jazz'], popularity: 0.5 },
+  jazz2: { name: 'Jazz Two', genres: ['jazz'], popularity: 0.5 },
+  jazz3: { name: 'Jazz Three', genres: ['jazz'], popularity: 0.5 },
+  jazz4: { name: 'Jazz Four', genres: ['jazz'], popularity: 0.1 },
+  jazz5: { name: 'Jazz Five', genres: ['jazz', 'soul'], popularity: 0.1 },
+  pop1: { name: 'Pop One', genres: ['pop'], popularity: 0.9 },
+  pop2: { name: 'Pop Two', genres: ['pop'], popularity: 0.9 },
+};
+
+/** Neighbours, best first. Used for every signal, except where NO_AUDIO says otherwise. */
+const NEAR: Record<string, string[]> = {
+  rock1: ['rock4', 'rock2', 'rock3', 'rock5', 'jazz1'],
+  rock2: ['rock4', 'rock1', 'rock5'],
+  rock3: ['rock5', 'rock4', 'rock1'],
+  jazz1: ['jazz4', 'jazz2', 'jazz3', 'jazz5'],
+  jazz2: ['jazz4', 'jazz5', 'jazz1'],
+  jazz3: ['jazz5', 'jazz4'],
+  pop1: ['rock4', 'pop2'],
+};
+/** Artists with no audio vector. */
+const NO_AUDIO = new Set(['rock3']);
+
+/** Each artist has three playable tracks, `<artist>-1` to `<artist>-3`. */
+const tracksOf = (a: string) => [1, 2, 3].map((n) => `${a}-${n}`);
+
+const fake: SimSource = {
+  similar: (mbid: string, signal: Signal, limit: number) =>
+    signal === 'audio' && NO_AUDIO.has(mbid)
+      ? []
+      : (NEAR[mbid] ?? []).slice(0, limit).map((m, i) => ({ mbid: m, score: 1 - i / 10 })),
+  sharedGenres: (a, b) => ARTISTS[a].genres.filter((g) => ARTISTS[b].genres.includes(g)),
+  artist: (mbid) => ARTISTS[mbid] ?? null,
+  playableTracks: (mbid) => (ARTISTS[mbid] ? tracksOf(mbid) : []),
+  artistOfTrack: (id) => (ARTISTS[id.split('-')[0]] ? id.split('-')[0] : null),
+  popularTracks: (genre, limit) =>
+    Object.entries(ARTISTS)
+      .filter(([, a]) => !genre || a.genres.includes(genre))
+      .sort((x, y) => y[1].popularity - x[1].popularity)
+      .slice(0, limit)
+      .map(([m]) => `${m}-1`),
+};
+
+const LOVED = 1900;
+const HATED = 1100;
+
+function user(artistElo: Record<string, number> = {}, songElo: Record<string, number> = {}): UserState {
+  return { exists: true, songElo, artistElo, songScores: {}, artistScores: {}, comps: 0, playlists: [] };
+}
+
+const loved = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, LOVED]));
+
+/** A seeded random number generator, so draws repeat. */
+function seeded(seed = 1) {
+  let s = seed;
+  return () => {
+    s = (s * 1103515245 + 12345) % 2 ** 31;
+    return s / 2 ** 31;
+  };
+}
+
+const artistOf = (trackId: string) => trackId.split('-')[0];
+
+/* ------------------------------------------------------------------ tests */
+
+describe('seeds', () => {
+  test('weight is (elo - 1500) / 500, clamped to [-1, 1]', () => {
+    const seeds = seedsOf(user({ rock1: 1750, rock2: 1250, rock3: 3000 }), fake);
+    assert.equal(seeds.get('rock1'), 0.5);
+    assert.equal(seeds.get('rock2'), -0.5);
+    assert.equal(seeds.get('rock3'), 1);
+  });
+
+  test('rated songs seed their artist, averaged over the songs', () => {
+    const seeds = seedsOf(user({}, { 'rock1-1': 2000, 'rock1-2': 1500 }), fake);
+    assert.equal(seeds.get('rock1'), 0.5);
+  });
+
+  test('a direct artist rating wins over its songs', () => {
+    const seeds = seedsOf(user({ rock1: 1100 }, { 'rock1-1': 2000 }), fake);
+    assert.equal(seeds.get('rock1'), -0.8);
+  });
+});
+
+describe('ranking', () => {
+  test('loving artists pulls in their closest neighbours', () => {
+    const top = rank(seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake), fake)[0];
+    assert.equal(top.mbid, 'rock4');
+  });
+
+  test('different ratings give different recommendations (US4)', () => {
+    const rock = rank(seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake), fake);
+    const jazz = rank(seedsOf(user(loved('jazz1', 'jazz2', 'jazz3')), fake), fake);
+    assert.ok(rock[0].mbid.startsWith('rock'));
+    assert.ok(jazz[0].mbid.startsWith('jazz'));
+  });
+
+  test('disliking an artist pushes its neighbours down', () => {
+    const score = (seeds: Map<string, number>) => rank(seeds, fake).find((c) => c.mbid === 'rock4')?.score ?? 0;
+    const base = score(new Map([['rock1', 1], ['rock2', 1]]));
+    const withDislike = score(new Map([['rock1', 1], ['rock2', 1], ['pop1', -1]]));
+    assert.ok(withDislike < base, `${withDislike} should be below ${base}`);
+  });
+
+  test('seed artists are never candidates', () => {
+    const cands = rank(seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake), fake);
+    assert.ok(cands.length > 0);
+    for (const c of cands) assert.ok(!['rock1', 'rock2', 'rock3'].includes(c.mbid));
+  });
+
+  test('the genre filter keeps only that genre', () => {
+    const cands = rank(seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake), fake, { genre: 'shoegaze' });
+    assert.deepEqual(cands.map((c) => c.mbid), ['rock5']);
+  });
+
+  test('a prompt match lifts a candidate', () => {
+    const seeds = seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake);
+    const plain = rank(seeds, fake).find((c) => c.mbid === 'rock5')!;
+    const boosted = rank(seeds, fake, { prompt: 'shoegaze please' }).find((c) => c.mbid === 'rock5')!;
+    assert.ok(boosted.score > plain.score);
+    assert.deepEqual(boosted.matched, ['shoegaze']);
+  });
+
+  test('a seed with a missing signal still contributes through the others', () => {
+    const cands = rank(new Map([['rock3', 1]]), fake);
+    const rock5 = cands.find((c) => c.mbid === 'rock5')!;
+    assert.ok(rock5.score > 0);
+    assert.ok(!rock5.contributions.some((c) => c.signal === 'audio'));
+  });
+});
+
+describe('explanations (US5)', () => {
+  test('name the largest contributions, in order', () => {
+    const seeds = new Map([['rock1', 1], ['rock2', 0.5]]);
+    const rock4 = rank(seeds, fake).find((c) => c.mbid === 'rock4')!;
+    const why = whyOf(rock4, fake);
+    assert.deepEqual(
+      why.seeds.map((s) => [s.id, s.signal]),
+      [['rock1', 'listeners'], ['rock1', 'audio']],
+    );
+    const largest = Math.max(...rock4.contributions.map((c) => c.amount));
+    assert.equal(why.seeds[0].amount, largest);
+    assert.deepEqual(why.sharedGenres, ['rock']);
+  });
+
+  test('the song reason names a rated artist', () => {
+    const r = recommendSong(user(loved('rock1', 'rock2', 'rock3')), fake, { random: seeded() })!;
+    assert.equal(r.rec.type, 'song');
+    if (r.rec.type !== 'song') return;
+    assert.ok(r.rec.why);
+    assert.ok(r.rec.reason.includes(r.rec.why.seeds[0].name), r.rec.reason);
+  });
+});
+
+describe('recommendSong', () => {
+  test('never returns a rated artist or a rated song', () => {
+    const state = user(loved('rock1', 'rock2', 'rock3'), { 'rock4-1': LOVED, 'rock4-2': LOVED });
+    const random = seeded(7);
+    for (let i = 0; i < 50; i++) {
+      const r = recommendSong(state, fake, { random })!;
+      if (r.rec.type !== 'song') assert.fail('expected a song');
+      assert.ok(!['rock1', 'rock2', 'rock3'].includes(artistOf(r.rec.id)));
+      assert.ok(!['rock4-1', 'rock4-2'].includes(r.rec.id));
+    }
+  });
+
+  test('does not repeat an excluded track', () => {
+    const state = user(loved('rock1', 'rock2', 'rock3'));
+    const random = seeded(3);
+    for (let i = 0; i < 30; i++) {
+      const r = recommendSong(state, fake, { random, exclude: ['rock4-1', 'rock4-2'] })!;
+      if (r.rec.type === 'song') assert.ok(!['rock4-1', 'rock4-2'].includes(r.rec.id));
+    }
+  });
+
+  test('loved songs alone are enough to personalise', () => {
+    const r = recommendSong(user({}, { 'rock1-1': LOVED, 'rock2-1': LOVED, 'rock3-1': LOVED }), fake, { random: seeded() })!;
+    assert.equal(r.coldStart, false);
+  });
+});
+
+describe('cold start', () => {
+  for (const n of [0, 1, 2]) {
+    test(`${n} liked artists give a popular pick that says so`, () => {
+      const state = user(loved(...['rock1', 'rock2', 'rock3'].slice(0, n)));
+      const r = recommendSong(state, fake, { random: seeded() })!;
+      assert.equal(r.coldStart, true);
+      if (r.rec.type !== 'song') assert.fail('expected a song');
+      assert.match(r.rec.reason, /haven't rated enough/);
+    });
+  }
+
+  test('only dislikes is still a cold start', () => {
+    const r = recommendSong(user({ rock1: HATED, rock2: HATED, rock3: HATED }), fake, { random: seeded() })!;
+    assert.equal(r.coldStart, true);
+  });
+
+  test('a genre with no close candidates falls back to popular in that genre', () => {
+    const r = recommendSong(user(loved('rock1', 'rock2', 'rock3')), fake, { genre: 'pop', random: seeded() })!;
+    assert.equal(r.coldStart, true);
+    if (r.rec.type !== 'song') assert.fail('expected a song');
+    assert.ok(artistOf(r.rec.id).startsWith('pop'));
+    assert.match(r.rec.reason, /Nothing close to your ratings in pop/);
+  });
+});
+
+describe('recommendPlaylist', () => {
+  test(`at most ${PLAYLIST_LENGTH} songs, two per artist, no repeats, nothing rated`, () => {
+    const state = user(loved('rock1', 'rock2', 'jazz1', 'jazz2'), { 'rock4-1': LOVED });
+    const r = recommendPlaylist(state, fake, { random: seeded(5) })!;
+    if (r.rec.type !== 'pl') assert.fail('expected a playlist');
+    const ids = r.rec.ids;
+    assert.ok(ids.length > 0 && ids.length <= PLAYLIST_LENGTH);
+    assert.equal(new Set(ids).size, ids.length);
+    const perArtist = new Map<string, number>();
+    for (const id of ids) perArtist.set(artistOf(id), (perArtist.get(artistOf(id)) ?? 0) + 1);
+    for (const [a, n] of perArtist) assert.ok(n <= 2, `${a} has ${n} songs`);
+    assert.ok(!ids.includes('rock4-1'));
+    for (const a of ['rock1', 'rock2', 'jazz1', 'jazz2']) assert.ok(!perArtist.has(a));
+    assert.match(r.rec.note, /Built from artists like/);
+  });
+
+  test('is named after the prompt', () => {
+    const r = recommendPlaylist(user(loved('rock1', 'rock2', 'rock3')), fake, { prompt: 'shoegaze night', random: seeded() })!;
+    if (r.rec.type !== 'pl') assert.fail('expected a playlist');
+    assert.equal(r.rec.name, 'Shoegaze night');
+  });
+
+  test('cold start gives a popular mix', () => {
+    const r = recommendPlaylist(user(), fake, { random: seeded() })!;
+    assert.equal(r.coldStart, true);
+    if (r.rec.type !== 'pl') assert.fail('expected a playlist');
+    assert.equal(r.rec.ids.length, PLAYLIST_LENGTH);
+  });
+});
+
+describe('GET /api/recommendations', () => {
+  let store: UserStore;
+  let server: Server;
+  let base: string;
+
+  before(async () => {
+    store = new UserStore(':memory:');
+    const app = express();
+    app.use('/api/recommendations', recommendRoutes(store, fake, (ids) => ({ artists: [], tracks: ids.map((id) => ({ id })) })));
+    server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    base = `http://localhost:${(server.address() as AddressInfo).port}/api/recommendations`;
+  });
+
+  after(() => {
+    server.close();
+    store.close();
+  });
+
+  beforeEach(() => store.reset('local'));
+
+  test('rejects an unknown mode', async () => {
+    const res = await fetch(`${base}?mode=album`);
+    assert.equal(res.status, 400);
+  });
+
+  test("uses the saved ratings and sends the rec's tracks along", async () => {
+    store.replaceRatings('local', 'artists', loved('rock1', 'rock2', 'rock3'));
+    const res = await fetch(`${base}?mode=song&genre=Any`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { coldStart: boolean; rec: { type: string; id: string }; tracks: unknown };
+    assert.equal(body.coldStart, false);
+    assert.equal(body.rec.type, 'song');
+    assert.deepEqual(body.tracks, [{ id: body.rec.id }]);
+  });
+});

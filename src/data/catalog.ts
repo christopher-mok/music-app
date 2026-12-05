@@ -1,5 +1,5 @@
 import { createStore } from '../state/store';
-import type { Artist, Track } from '../types';
+import type { Artist, Rec, Track } from '../types';
 
 /*
  * Client-side catalogue: a cache over the Crate API server (server/index.ts),
@@ -176,11 +176,13 @@ export async function search(query: string): Promise<SearchResult> {
   return { songs: r.tracks.map((t) => t.id), artists: r.artistIds };
 }
 
-/** A random pool of playable song ids, optionally from one genre. */
-export async function loadPool(genre: string): Promise<string[]> {
-  const b = await get<Bundle>(`/api/pool?genre=${q(genre)}&limit=150`);
+/** A recommendation from the server (server/recommend.ts). `rec` is null when nothing playable was found. */
+export async function loadRecommendation(mode: 'song' | 'playlist', genre: string, prompt: string, exclude: string[]) {
+  const b = await get<Bundle & { rec: Rec | null; coldStart: boolean }>(
+    `/api/recommendations?mode=${mode}&genre=${q(genre)}&prompt=${q(prompt)}&exclude=${q(exclude.join(','))}`,
+  );
   ingest(b);
-  return b.tracks.map((t) => t.id);
+  return b.rec;
 }
 
 /** The most common genres in the catalogue (lower-case). */

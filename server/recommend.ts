@@ -1,0 +1,344 @@
+/*
+ * Recommendations (US4) and their explanations (US5).
+ *
+ * 1. Seeds: the artists the user rated, plus the artists of songs they rated,
+ *    weighted by Elo: (elo - 1500) / 500, clamped to [-1, 1]. Loved pulls,
+ *    "not for me" pushes away.
+ * 2. Candidates: each seed's similar artists under four signals. Raw scores
+ *    only compare within one signal, so each neighbour list is normalised by
+ *    rank, then weighted by SIGNAL_WEIGHT and the seed's weight.
+ * 3. Every candidate keeps the contributions that make up its score; the
+ *    explanation is built from its largest ones, so it says what actually
+ *    ranked it.
+ *
+ * The data comes in through `SimSource`, so tests can use a small fake
+ * catalogue. `recommendRoutes` serves it as GET /api/recommendations.
+ */
+import { type Request, type Response, Router } from 'express';
+import type { UserState, UserStore } from './userStore';
+import { currentUser } from './userRoutes';
+
+export type Signal = 'listeners' | 'audio' | 'genre' | 'text';
+
+/** What the recommender reads from the catalogue. */
+export interface SimSource {
+  /** Catalogue artists most similar to `mbid` under one signal, best first. */
+  similar(mbid: string, signal: Signal, limit: number): { mbid: string; score: number }[];
+  /** Genres two artists share, for explanations. */
+  sharedGenres(a: string, b: string): string[];
+  /** Null for unknown artists. `popularity` is a percentile from 0 to 1. */
+  artist(mbid: string): { name: string; genres: string[]; popularity: number | null } | null;
+  /** The artist's track ids that have a preview. */
+  playableTracks(mbid: string): string[];
+  artistOfTrack(trackId: string): string | null;
+  /** Playable track ids by popular artists, optionally in one genre. For cold start. */
+  popularTracks(genre: string | null, limit: number): string[];
+}
+
+/** Explanation data shown with a recommendation (US5). */
+export interface Why {
+  seeds: { id: string; name: string; signal: Signal; amount: number }[];
+  sharedGenres: string[];
+}
+
+export type Rec =
+  | { type: 'song'; id: string; reason: string; why?: Why }
+  | { type: 'pl'; name: string; note: string; ids: string[]; prompt: string; saved: boolean; why?: Why };
+
+export interface Contribution {
+  seed: string;
+  signal: Signal;
+  amount: number;
+}
+
+export interface Candidate {
+  mbid: string;
+  score: number;
+  contributions: Contribution[];
+  /** Prompt words this artist matched. */
+  matched: string[];
+}
+
+export interface Options {
+  genre?: string | null;
+  prompt?: string;
+  /** Track ids not to return, e.g. the last pick. */
+  exclude?: string[];
+  /** For tests. Defaults to Math.random. */
+  random?: () => number;
+}
+
+export interface Result {
+  rec: Rec;
+  /** True when there were too few ratings to personalise. */
+  coldStart: boolean;
+}
+
+/* ------------------------------------------------------------------ tuning */
+
+export const SIGNAL_WEIGHT: Record<Signal, number> = { listeners: 0.4, audio: 0.3, genre: 0.2, text: 0.1 };
+const SIGNALS = Object.keys(SIGNAL_WEIGHT) as Signal[];
+/** Neighbours fetched per seed and signal. */
+const NEIGHBOURS = 30;
+const MAX_POSITIVE_SEEDS = 15;
+const MAX_NEGATIVE_SEEDS = 5;
+/** Below this many liked seeds, recommendations are popular picks instead. */
+export const MIN_LIKED_SEEDS = 3;
+/** The most popular artist loses this share of its score, so famous names do not crowd everything out. */
+const POPULARITY_PENALTY = 0.15;
+/** A candidate matching every prompt word gets this much extra (as a share of its score). */
+const PROMPT_BOOST = 0.5;
+/** Song picks are drawn from this many top candidates. */
+const SONG_POOL = 10;
+/** Playlists are drawn from this many top candidates. */
+const PLAYLIST_POOL = 20;
+export const PLAYLIST_LENGTH = 8;
+const PER_ARTIST = 2;
+
+/* ------------------------------------------------------------------- seeds */
+
+const weightOf = (elo: number) => Math.max(-1, Math.min(1, (elo - 1500) / 500));
+
+/**
+ * Weighted seed artists. An artist rated directly uses that rating; otherwise
+ * the average over its rated songs, so one heavily rated artist does not
+ * drown out the rest.
+ */
+export function seedsOf(state: UserState, src: SimSource): Map<string, number> {
+  const fromSongs = new Map<string, number[]>();
+  for (const [trackId, elo] of Object.entries(state.songElo)) {
+    const a = src.artistOfTrack(trackId);
+    if (a) fromSongs.set(a, [...(fromSongs.get(a) ?? []), weightOf(elo)]);
+  }
+  const all = new Map<string, number>();
+  for (const [a, ws] of fromSongs) all.set(a, ws.reduce((s, w) => s + w, 0) / ws.length);
+  for (const [a, elo] of Object.entries(state.artistElo)) all.set(a, weightOf(elo));
+
+  const sorted = [...all].filter(([, w]) => w !== 0).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
+  const pos = sorted.filter(([, w]) => w > 0).slice(0, MAX_POSITIVE_SEEDS);
+  const neg = sorted.filter(([, w]) => w < 0).slice(0, MAX_NEGATIVE_SEEDS);
+  return new Map([...pos, ...neg]);
+}
+
+/* ---------------------------------------------------------------- ranking */
+
+const STOP = new Set([
+  'the', 'and', 'for', 'with', 'songs', 'song', 'music', 'playlist', 'some', 'that', 'like', 'feel', 'feels',
+  'vibe', 'vibes', 'something', 'from', 'after', 'while', 'when', 'into', 'long', 'home', 'want', 'make', 'give',
+]);
+
+export function tokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/r&b/g, 'rnb')
+    .replace(/hip-hop|hip hop/g, 'hiphop')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !STOP.has(w));
+}
+
+/** The prompt words an artist's name or genres match. */
+function promptMatches(a: { name: string; genres: string[] }, toks: string[]): string[] {
+  const words = [
+    ...a.genres.flatMap((g) => tokens(g.replace(/[\s-]+/g, ' ')).concat(tokens(g.replace(/[\s-]+/g, '')))),
+    ...tokens(a.name),
+  ];
+  return toks.filter((k) => words.some((w) => w.startsWith(k) || k.startsWith(w)));
+}
+
+/** Every candidate artist with a positive score, best first. Seed artists are never candidates. */
+export function rank(seeds: Map<string, number>, src: SimSource, opts: Options = {}): Candidate[] {
+  const contribs = new Map<string, Contribution[]>();
+  for (const [seed, weight] of seeds) {
+    for (const signal of SIGNALS) {
+      const list = src.similar(seed, signal, NEIGHBOURS);
+      list.forEach((n, r) => {
+        if (seeds.has(n.mbid)) return;
+        const amount = weight * SIGNAL_WEIGHT[signal] * (1 - r / NEIGHBOURS);
+        contribs.set(n.mbid, [...(contribs.get(n.mbid) ?? []), { seed, signal, amount }]);
+      });
+    }
+  }
+
+  const genre = opts.genre?.toLowerCase() || null;
+  const toks = tokens(opts.prompt ?? '');
+  const out: Candidate[] = [];
+  for (const [mbid, contributions] of contribs) {
+    const a = src.artist(mbid);
+    if (!a) continue;
+    if (genre && !a.genres.some((g) => g.toLowerCase() === genre)) continue;
+    let score = contributions.reduce((s, c) => s + c.amount, 0);
+    if (score <= 0) continue;
+    score *= 1 - POPULARITY_PENALTY * (a.popularity ?? 0);
+    const matched = toks.length ? promptMatches(a, toks) : [];
+    score *= 1 + (PROMPT_BOOST * matched.length) / Math.max(1, toks.length);
+    contributions.sort((x, y) => y.amount - x.amount);
+    out.push({ mbid, score, contributions, matched });
+  }
+  return out.sort((x, y) => y.score - x.score);
+}
+
+/* ------------------------------------------------------------ explanations */
+
+const name = (src: SimSource, mbid: string) => src.artist(mbid)?.name ?? 'an artist you rated';
+
+function phrase(signal: Signal, seed: string, cand: string): string {
+  switch (signal) {
+    case 'listeners': return `people who listen to ${seed} also listen to ${cand}`;
+    case 'audio': return `${cand} sounds like ${seed}`;
+    case 'genre': return `${cand} has the same genres as ${seed}`;
+    case 'text': return `${cand} is described a lot like ${seed}`;
+  }
+}
+
+/** The structured explanation: the candidate's two largest positive contributions. */
+export function whyOf(c: Candidate, src: SimSource): Why {
+  const top = c.contributions.filter((x) => x.amount > 0).slice(0, 2);
+  return {
+    seeds: top.map((x) => ({ id: x.seed, name: name(src, x.seed), signal: x.signal, amount: x.amount })),
+    sharedGenres: top.length ? src.sharedGenres(top[0].seed, c.mbid).slice(0, 3) : [],
+  };
+}
+
+export function reasonOf(c: Candidate, why: Why, src: SimSource): string {
+  const cand = name(src, c.mbid);
+  const parts = why.seeds.map((s) => phrase(s.signal, s.name, cand));
+  let text = parts.length ? `${parts[0].charAt(0).toUpperCase()}${parts[0].slice(1)}` : `Close to artists you rated`;
+  if (parts[1]) text += `, and ${parts[1]}`;
+  text += '.';
+  if (why.sharedGenres.length) text += ` Both are ${why.sharedGenres.join(', ')}.`;
+  if (c.matched.length) text += ` Matches “${c.matched.join('”, “')}”.`;
+  return text;
+}
+
+/* --------------------------------------------------------------- selection */
+
+/** Picks an index with probability proportional to `weights`. */
+function weightedIndex(weights: number[], random: () => number): number {
+  const total = weights.reduce((s, w) => s + w, 0);
+  let r = random() * total;
+  for (let i = 0; i < weights.length; i++) {
+    r -= weights[i];
+    if (r < 0) return i;
+  }
+  return weights.length - 1;
+}
+
+/** The candidate's playable tracks that the user has not rated and that are not excluded. */
+function freshTracks(c: Candidate, src: SimSource, skip: Set<string>): string[] {
+  return src.playableTracks(c.mbid).filter((id) => !skip.has(id));
+}
+
+function coldReason(genre: string | null, few: boolean): string {
+  const where = genre ? ` in ${genre}` : '';
+  return few
+    ? `You haven't rated enough yet, so this is a popular pick${where}. Rank a few artists and this gets personal.`
+    : `Nothing close to your ratings${where}, so this is a popular pick.`;
+}
+
+function popularSong(src: SimSource, genre: string | null, skip: Set<string>, random: () => number, few: boolean): Result | null {
+  const ids = src.popularTracks(genre, 50).filter((id) => !skip.has(id));
+  if (!ids.length) return null;
+  return { rec: { type: 'song', id: ids[Math.floor(random() * ids.length)], reason: coldReason(genre, few) }, coldStart: true };
+}
+
+function setup(state: UserState, src: SimSource, opts: Options) {
+  const seeds = seedsOf(state, src);
+  const liked = [...seeds.values()].filter((w) => w > 0).length;
+  const few = liked < MIN_LIKED_SEEDS;
+  const skip = new Set([...Object.keys(state.songElo), ...(opts.exclude ?? [])]);
+  const cands = few ? [] : rank(seeds, src, opts).filter((c) => freshTracks(c, src, skip).length);
+  return { few, skip, cands, genre: opts.genre?.toLowerCase() || null, random: opts.random ?? Math.random };
+}
+
+/** One song from a weighted draw among the top candidates. Null if nothing is playable. */
+export function recommendSong(state: UserState, src: SimSource, opts: Options = {}): Result | null {
+  const { few, skip, cands, genre, random } = setup(state, src, opts);
+  if (!cands.length) return popularSong(src, genre, skip, random, few);
+
+  const pool = cands.slice(0, SONG_POOL);
+  const c = pool[weightedIndex(pool.map((p) => p.score), random)];
+  const tracks = freshTracks(c, src, skip);
+  const why = whyOf(c, src);
+  return {
+    rec: { type: 'song', id: tracks[Math.floor(random() * tracks.length)], reason: reasonOf(c, why, src), why },
+    coldStart: false,
+  };
+}
+
+/**
+ * Up to PLAYLIST_LENGTH songs, at most PER_ARTIST per artist. Artists are
+ * drawn by weight from the top candidates, so lower ones get in sometimes.
+ */
+export function recommendPlaylist(state: UserState, src: SimSource, opts: Options = {}): Result | null {
+  const { few, skip, cands, genre, random } = setup(state, src, opts);
+  const prompt = (opts.prompt ?? '').trim();
+
+  if (!cands.length) {
+    const ids = src.popularTracks(genre, 50).filter((id) => !skip.has(id));
+    const picks: string[] = [];
+    while (picks.length < PLAYLIST_LENGTH && ids.length) picks.push(ids.splice(Math.floor(random() * ids.length), 1)[0]);
+    if (!picks.length) return null;
+    return { rec: { type: 'pl', name: 'Popular mix', note: coldReason(genre, few), ids: picks, prompt, saved: false }, coldStart: true };
+  }
+
+  // Draw the artist order by weight, then take one song each, then a second.
+  const pool = cands.slice(0, PLAYLIST_POOL);
+  const order: Candidate[] = [];
+  while (pool.length) order.push(pool.splice(weightedIndex(pool.map((p) => p.score), random), 1)[0]);
+  const tracks = new Map(order.map((c) => [c.mbid, freshTracks(c, src, skip)]));
+  const ids: string[] = [];
+  for (let round = 0; round < PER_ARTIST && ids.length < PLAYLIST_LENGTH; round++) {
+    for (const c of order) {
+      const t = tracks.get(c.mbid)![round];
+      if (t && ids.length < PLAYLIST_LENGTH) ids.push(t);
+    }
+  }
+
+  const seedNames = [...new Set(order.slice(0, 4).flatMap((c) => whyOf(c, src).seeds.map((s) => s.name)))].slice(0, 3);
+  const matched = prompt ? order.filter((c) => c.matched.length && tracks.get(c.mbid)!.some((t) => ids.includes(t))).length : 0;
+  let note = `Built from artists like ${seedNames.join(', ')}.`;
+  if (prompt) note += matched ? ` ${matched} of the artists match your prompt.` : ' Nothing matched your prompt closely.';
+  const top = order[0];
+  return {
+    rec: {
+      type: 'pl',
+      name: prompt ? (prompt.charAt(0).toUpperCase() + prompt.slice(1)).slice(0, 40) : 'For you',
+      note,
+      ids,
+      prompt,
+      saved: false,
+      why: whyOf(top, src),
+    },
+    coldStart: false,
+  };
+}
+
+/* ------------------------------------------------------------------- route */
+
+/**
+ * GET / ?mode=song|playlist&genre=&prompt=&exclude=
+ * Responds with { rec, coldStart, artists, tracks }: the tracks and artists
+ * the rec refers to come along, as in the other catalogue routes.
+ */
+export function recommendRoutes(store: UserStore, src: SimSource, bundle: (trackIds: string[]) => object): Router {
+  const router = Router();
+  router.get('/', (req: Request, res: Response) => {
+    try {
+      const mode = req.query.mode;
+      if (mode !== 'song' && mode !== 'playlist') return res.status(400).json({ error: "mode must be 'song' or 'playlist'" });
+      const genre = typeof req.query.genre === 'string' && req.query.genre !== 'Any' ? req.query.genre.toLowerCase() : null;
+      const prompt = typeof req.query.prompt === 'string' ? req.query.prompt.slice(0, 200) : '';
+      const exclude = typeof req.query.exclude === 'string' ? req.query.exclude.split(',').filter(Boolean).slice(0, 200) : [];
+      const state = store.getState(currentUser(req));
+      const opts = { genre, prompt, exclude };
+      const out = mode === 'song' ? recommendSong(state, src, opts) : recommendPlaylist(state, src, opts);
+      if (!out) return res.json({ rec: null, coldStart: false, artists: [], tracks: [] });
+      const ids = out.rec.type === 'song' ? [out.rec.id] : out.rec.ids;
+      res.json({ ...bundle(ids), ...out });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'internal error' });
+    }
+  });
+  return router;
+}

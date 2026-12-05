@@ -15,6 +15,7 @@ import { mkdirSync } from 'node:fs';
 import { ArtService } from './art';
 import { type Catalogue, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
+import { type SimSource, recommendRoutes } from './recommend';
 
 /* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -177,30 +178,6 @@ app.get('/api/genres', route((req, res) => {
   res.json(md.listGenres().slice(0, int(req.query.limit, 24, 200)).map((g) => g.genre));
 }));
 
-/**
- * A random pool of playable tracks for the placeholder recommender, optionally
- * restricted to one genre. The real recommender will replace this.
- */
-app.get('/api/pool', route((req, res) => {
-  const limit = int(req.query.limit, 150, 500);
-  const genre = typeof req.query.genre === 'string' && req.query.genre !== 'Any' ? req.query.genre.toLowerCase() : null;
-  const tracks = genre
-    ? rows(
-        `SELECT ${TRACK_COLS} FROM tracks t
-         JOIN artists a ON a.mbid = t.artist_mbid AND a.in_catalog = 1
-         WHERE t.has_preview = 1 AND EXISTS (SELECT 1 FROM genres g WHERE g.artist_mbid = a.mbid AND g.genre = ?)
-         ORDER BY RANDOM() LIMIT ?`,
-        genre, limit,
-      )
-    : rows(
-        `SELECT ${TRACK_COLS} FROM tracks t
-         JOIN artists a ON a.mbid = t.artist_mbid AND a.in_catalog = 1
-         WHERE t.has_preview = 1 ORDER BY RANDOM() LIMIT ?`,
-        limit,
-      );
-  res.json(bundle(tracks));
-}));
-
 app.get('/api/search', route((req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!q) return res.json({ artists: [], tracks: [], artistIds: [] });
@@ -234,6 +211,41 @@ const catalogue: Catalogue = {
 };
 
 app.use('/api/me', userRoutes(users, catalogue));
+
+/* Recommendations (US4, US5): see recommend.ts. */
+const sim: SimSource = {
+  similar: (mbid, signal, limit) => md.similarArtists(mbid, signal, limit),
+  sharedGenres: (a, b) => md.similarityBetween(a, b)?.shared_genres ?? [],
+  artist: (mbid) => {
+    const a = md.getArtist(mbid);
+    return a?.in_catalog ? { name: a.name, genres: a.genres.map((g) => g.genre), popularity: a.popularity_percentile } : null;
+  },
+  playableTracks: (mbid) =>
+    (db.prepare('SELECT id FROM tracks WHERE artist_mbid = ? AND has_preview = 1').all(mbid) as { id: number }[]).map((r) =>
+      String(r.id),
+    ),
+  artistOfTrack: (id) =>
+    (db.prepare('SELECT artist_mbid FROM tracks WHERE id = ?').get(Number(id)) as { artist_mbid: string } | undefined)?.artist_mbid ??
+    null,
+  /* One random playable track from each of the most popular artists. */
+  popularTracks: (genre, limit) =>
+    (
+      db
+        .prepare(
+          `SELECT (SELECT id FROM tracks WHERE artist_mbid = a.mbid AND has_preview = 1 ORDER BY RANDOM() LIMIT 1) AS id
+           FROM artists a
+           WHERE a.in_catalog = 1 ${genre ? 'AND EXISTS (SELECT 1 FROM genres g WHERE g.artist_mbid = a.mbid AND g.genre = ?)' : ''}
+             AND EXISTS (SELECT 1 FROM tracks WHERE artist_mbid = a.mbid AND has_preview = 1)
+           ORDER BY a.popularity DESC LIMIT ?`,
+        )
+        .all(...(genre ? [genre, limit] : [limit])) as { id: number }[]
+    ).map((r) => String(r.id)),
+};
+
+const tracksBundle = (ids: string[]) =>
+  bundle(rows(`SELECT ${TRACK_COLS} FROM tracks t WHERE t.id IN (${ids.map(() => '?').join(',')})`, ...ids.map(Number)));
+
+app.use('/api/recommendations', recommendRoutes(users, sim, tracksBundle));
 
 /** Every image link already known, for the client to load at startup. */
 app.get('/api/art', route((_req, res) => {

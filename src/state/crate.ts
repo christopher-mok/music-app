@@ -5,7 +5,7 @@ import {
   isPlayable,
   loadArtistTracks,
   loadGenres,
-  loadPool,
+  loadRecommendation,
   loadSeed,
   markUnplayable,
   trackOf,
@@ -14,7 +14,6 @@ import { loadArt } from '../data/art';
 import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, undoMatchup } from '../data/userApi';
 import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
-import { generatePlaylist, spinSong } from '../lib/recommend';
 import { rand } from '../lib/util';
 import type { Duel, Elo, Kind, Modal, Playlist, Rec, Scores, Screen } from '../types';
 import { createStore, useStore } from './store';
@@ -730,10 +729,8 @@ export async function runRec() {
   try {
     const last = s.recs[0];
     const songMode = s.recMode === 'song';
-    const pool = await loadPool(songMode ? s.genre : 'Any');
-    const entry = songMode
-      ? spinSong(pool, s.genre, s.prompt, last && last.type === 'song' ? last.id : undefined)
-      : generatePlaylist(pool, s.prompt);
+    const exclude = last && last.type === 'song' ? [last.id] : [];
+    const entry = await loadRecommendation(songMode ? 'song' : 'playlist', songMode ? s.genre : 'Any', s.prompt, exclude);
     if (entry) set({ recs: [entry, ...get().recs].slice(0, 6) });
     else flash('Nothing playable came back for that genre.');
   } catch (e) {

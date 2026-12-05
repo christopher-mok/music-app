@@ -20,6 +20,7 @@ Open http://localhost:5173. The API runs on port 8787 (change it with `API_PORT`
 - `src/`: React app. State and actions are in `state/crate.ts`.
 - `server/index.ts`: Express API for the catalogue and preview links.
 - `server/userStore.ts`, `server/userRoutes.ts`: saved Elo ratings, 0–10 ratings (shown as five stars with half stars), matchups and playlists (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
+- `server/recommend.ts`: recommendations (`/api/recommendations`), see Recommendations below.
 - `server/art.ts`: every Deezer lookup, through one rate-limited queue: preview links (`/api/preview`, served first) and album covers and artist pictures (`/api/art`). Each is looked up at Deezer the first time it is shown, and the link is kept in `.data/art.db` (also ignored by git; set `ART_DB` to move it). Items Deezer has no image for keep the generated cover.
 - `music_data/`: Python data pipeline, its databases, and the bundle the server reads.
 
@@ -33,6 +34,18 @@ Ranking an item works like Beli, on top of Elo ratings (`src/lib/elo.ts`):
 
 "Keep ranking" on the Ratings page deals matchups between items already in the same bucket. These are ordinary Elo updates and cannot move an item out of its bucket; re-rank it to do that.
 
+## Recommendations
+
+Recommendations come from your ratings (`server/recommend.ts`):
+
+1. Seeds: the artists you ranked, plus the artists of songs you ranked. Each gets a weight from its Elo, (Elo − 1500) / 500, clamped to −1…1, so artists you loved pull and "not for me" pushes away.
+2. Each seed's similar artists are looked up under four signals: co-listening (weight 0.4), audio (0.3), genre (0.2) and text description (0.1). Each list is scored by rank, since raw scores only compare within one signal.
+3. A candidate's score is the sum of what every seed and signal gave it. Artists you ranked are left out, popular artists lose up to 15%, the genre chip filters, and words in the prompt that match an artist's name or genres raise its score.
+4. One song is drawn at random among the top 10 by score; a playlist takes up to 8 songs, at most 2 per artist, from the top 20.
+5. The reason names the two largest parts of the score, such as "people who listen to Portishead also listen to Air".
+
+With fewer than 3 liked artists, or nothing close in the chosen genre, you get a popular pick and the reason says so.
+
 ## Visualizer
 
 The swirl button in the player opens a MilkDrop visualizer ([Butterchurn](https://github.com/jberg/butterchurn)). It has fast motion and flashing light.
@@ -42,7 +55,6 @@ Use the arrow keys to change preset, `H` to hold, `B` to browse, `F` for fullscr
 ## Not real yet
 
 - There are no accounts. Everyone shares one saved user (`currentUser` in `server/userRoutes.ts`), who starts with some items already ranked.
-- Recommendations are random picks plus keyword matching, and ignore your ratings.
 - The profile's "Rank on Crate" is a made-up formula.
 
 ## Changing the data

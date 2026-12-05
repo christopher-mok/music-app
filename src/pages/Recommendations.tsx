@@ -50,12 +50,12 @@ export function Recommendations() {
 
         <div className="composer">
           <div className="field">
-            <label htmlFor="rec-prompt">{songMode ? 'Vibe (optional)' : 'What is the playlist for?'}</label>
+            <label htmlFor="rec-prompt">{songMode ? 'Anything specific? (optional)' : 'What is the playlist for? (optional)'}</label>
             <input
               id="rec-prompt"
               type="text"
               value={prompt}
-              placeholder={songMode ? 'love, night, dance, a word from a title' : 'indie rock and soul for a long drive'}
+              placeholder={songMode ? 'a genre or artist, like shoegaze or soul' : 'indie rock and soul for a long drive'}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && runRec()}
             />

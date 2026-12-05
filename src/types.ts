@@ -56,9 +56,15 @@ export type Modal =
   | { type: 'queue' }
   | { type: 'plname'; mode: 'create' | 'rename'; plId?: string };
 
+/** Why something was recommended: the rated artists and signals that ranked it highest (US5). */
+export interface Why {
+  seeds: { id: string; name: string; signal: 'listeners' | 'audio' | 'genre' | 'text'; amount: number }[];
+  sharedGenres: string[];
+}
+
 export type Rec =
-  | { type: 'song'; id: string; reason: string }
-  | { type: 'pl'; name: string; note: string; ids: string[]; prompt: string; saved: boolean };
+  | { type: 'song'; id: string; reason: string; why?: Why }
+  | { type: 'pl'; name: string; note: string; ids: string[]; prompt: string; saved: boolean; why?: Why };
 
 export interface Duel {
   a: string;
