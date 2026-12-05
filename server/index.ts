@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MusicData } from 'music-data';
 import { mkdirSync } from 'node:fs';
+import { ArtService } from './art';
 import { type Catalogue, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
 
@@ -27,6 +28,25 @@ const db = new DatabaseSync(join(BUNDLE, 'music.db'), { readOnly: true });
 const USER_DB = process.env.USER_DB ?? join(dirname(fileURLToPath(import.meta.url)), '..', '.data', 'user.db');
 if (USER_DB !== ':memory:') mkdirSync(dirname(USER_DB), { recursive: true });
 const users = new UserStore(USER_DB);
+
+/* Cover and artist image links, looked up from Deezer once and kept here (see art.ts). */
+const ART_DB = process.env.ART_DB ?? join(dirname(fileURLToPath(import.meta.url)), '..', '.data', 'art.db');
+if (ART_DB !== ':memory:') mkdirSync(dirname(ART_DB), { recursive: true });
+const art = new ArtService(ART_DB, {
+  track: (id) => {
+    const r = db
+      .prepare('SELECT t.deezer_id, t.artist_mbid, a.name FROM tracks t JOIN artists a ON a.mbid = t.artist_mbid WHERE t.id = ?')
+      .get(id) as { deezer_id: string | null; artist_mbid: string; name: string } | undefined;
+    return r ? { deezerId: r.deezer_id, artistId: r.artist_mbid, artistName: r.name } : null;
+  },
+  artistName: (mbid) => (db.prepare('SELECT name FROM artists WHERE mbid = ?').get(mbid) as { name: string } | undefined)?.name ?? null,
+  artistTracks: (mbid) =>
+    (
+      db
+        .prepare('SELECT id FROM tracks WHERE artist_mbid = ? AND deezer_id IS NOT NULL ORDER BY has_preview DESC, id LIMIT 3')
+        .all(mbid) as { id: number }[]
+    ).map((r) => r.id),
+});
 
 /* ------------------------------------------------------------------ shapes */
 
@@ -214,6 +234,23 @@ const catalogue: Catalogue = {
 };
 
 app.use('/api/me', userRoutes(users, catalogue));
+
+/** Every image link already known, for the client to load at startup. */
+app.get('/api/art', route((_req, res) => {
+  res.json(art.all());
+}));
+
+/** A song's cover link, looked up at Deezer the first time: { url } (null when there is none). */
+app.get('/api/art/track/:id', route(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'bad track id' });
+  res.json({ url: await art.trackArt(id) });
+}));
+
+/** An artist's picture link: { url } (null when there is none). */
+app.get('/api/art/artist/:mbid', route(async (req, res) => {
+  res.json({ url: await art.artistArt(req.params.mbid) });
+}));
 
 /** A fresh 30s Deezer preview URL (the package caches it for 10 minutes). */
 app.get('/api/preview/:id', route(async (req, res) => {

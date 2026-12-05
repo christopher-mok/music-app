@@ -9,6 +9,7 @@ import {
   markUnplayable,
   trackOf,
 } from '../data/catalog';
+import { loadArt } from '../data/art';
 import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, undoMatchup } from '../data/userApi';
 import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
@@ -172,6 +173,7 @@ const highestUserPlaylist = (playlists: Playlist[]) =>
  */
 export async function init(attempt = 0): Promise<void> {
   try {
+    void loadArt(); // pictures fill in when they arrive; nothing waits for them
     const [{ artistIds, trackIds }, genres, saved] = await Promise.all([loadSeed(), loadGenres(), loadSaved()]);
     const half = Math.ceil(trackIds.length / 2);
     const prefs: Pick<State, 'songElo' | 'artistElo' | 'songScores' | 'artistScores' | 'comps' | 'playlists' | 'plCount'> = saved.exists

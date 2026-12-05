@@ -755,12 +755,30 @@ input[type='range'] {
 
 .avatar {
   flex: none;
+  position: relative;
+  overflow: hidden;
   border-radius: 50%;
   color: #fff;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* A real cover or artist picture, laid over the generated one. */
+.art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: art-in 0.25s ease-out;
+}
+
+@keyframes art-in {
+  from {
+    opacity: 0;
+  }
 }
 
 /* ------------------------------------------------------------------- pages */
@@ -1179,6 +1197,8 @@ input[type='range'] {
 
 .duel-mark {
   flex: none;
+  position: relative;
+  overflow: hidden;
   width: 56px;
   height: 56px;
   color: #fff;

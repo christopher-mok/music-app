@@ -23,6 +23,7 @@ import {
   vote,
 } from '../state/crate';
 import type { Kind, Modal } from '../types';
+import { ArtImage } from './Cover';
 import { Icon } from './Icon';
 import { ScorePicker } from './ScorePicker';
 import { SongRow } from './SongRow';
@@ -64,6 +65,7 @@ function DuelCard({ kind, id, other }: { kind: Kind; id: string; other: string }
     <button className="duel-card card" onClick={() => vote(id, other)}>
       <span className="duel-mark" aria-hidden="true" style={{ background: artist.color, borderRadius: isSong ? 10 : '50%' }}>
         {mark(title)}
+        <ArtImage kind={isSong ? 'track' : 'artist'} id={id} />
       </span>
       <span className="row-text">
         <span className="duel-title">{title}</span>
