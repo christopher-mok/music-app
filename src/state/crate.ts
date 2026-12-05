@@ -3,6 +3,7 @@ import {
   artistOf,
   catalogStore,
   isPlayable,
+  loadArtistTracks,
   loadGenres,
   loadPool,
   loadSeed,
@@ -43,12 +44,17 @@ export interface State {
   screen: Screen;
   openPl: string;
   artistId: string;
+  /** Where the current page sits in this tab's visit history, and the furthest page reached (for Back / Forward). */
+  navIdx: number;
+  navMax: number;
   /* search */
   searching: boolean;
   q: string;
   /* player (playback position lives in posStore) */
   cur: string;
   queue: string[];
+  /** The playlist the queue was started from ('' when it was not a playlist), shown in the player. */
+  playFrom: string;
   playing: boolean;
   vol: number;
   shuffle: boolean;
@@ -101,10 +107,13 @@ const initial: State = {
   screen: 'home',
   openPl: '',
   artistId: '',
+  navIdx: 0,
+  navMax: 0,
   searching: false,
   q: '',
   cur: '',
   queue: [],
+  playFrom: '',
   playing: false,
   vol: 0.7,
   shuffle: false,
@@ -210,6 +219,7 @@ export async function init(attempt = 0): Promise<void> {
       openPl: prefs.playlists[0]?.id ?? '',
       artistId: artistIds[0] ?? '',
     });
+    syncHistory();
     autosave(!saved.exists);
   } catch (e) {
     // `npm run dev` starts the API alongside Vite, so it may need a moment.
@@ -280,19 +290,94 @@ function flash(toast: string) {
 
 const SEARCH_OFF = { searching: false, q: '' };
 
+/*
+ * Page visits are recorded in the browser's own history (without changing the
+ * address), so the Back / Forward buttons in the top bar, the browser's
+ * buttons and a mouse's side buttons all walk the same list.
+ */
+
+/** What identifies a page: the screen, plus the playlist, artist or ratings tab it shows. */
+type Place = Pick<State, 'screen' | 'openPl' | 'artistId' | 'rateTab'>;
+
+const SCREENS: Screen[] = ['home', 'recs', 'ratings', 'playlists', 'playlist', 'artist', 'profile'];
+const NAV_MAX_KEY = 'crate.navMax';
+
+const placeOf = (s: State): Place => ({ screen: s.screen, openPl: s.openPl, artistId: s.artistId, rateTab: s.rateTab });
+
+const samePlace = (a: Place, b: Place) =>
+  a.screen === b.screen &&
+  (a.screen !== 'playlist' || a.openPl === b.openPl) &&
+  (a.screen !== 'artist' || a.artistId === b.artistId) &&
+  (a.screen !== 'ratings' || a.rateTab === b.rateTab);
+
+/** A place read back from a history entry, or null if the entry is not one of ours. */
+function savedPlace(v: unknown): (Place & { idx: number }) | null {
+  const e = v as Partial<Place & { idx: number }> | null;
+  if (!e || typeof e.idx !== 'number' || !SCREENS.includes(e.screen as Screen)) return null;
+  return {
+    idx: e.idx,
+    screen: e.screen as Screen,
+    openPl: String(e.openPl ?? ''),
+    artistId: String(e.artistId ?? ''),
+    rateTab: e.rateTab === 'artists' ? 'artists' : 'songs',
+  };
+}
+
+/**
+ * Move to a page. A new place is added to the history; `replace` (or going
+ * to the place already showing) rewrites the current entry instead.
+ */
+function navigate(to: Partial<Place>, extra: Partial<State> = {}, replace = false) {
+  const s = get();
+  const next = { ...placeOf(s), ...to };
+  if (replace || samePlace(placeOf(s), next)) {
+    window.history.replaceState({ idx: s.navIdx, ...next }, '');
+    set({ ...next, ...extra });
+    return;
+  }
+  const idx = s.navIdx + 1;
+  window.history.pushState({ idx, ...next }, '');
+  window.sessionStorage.setItem(NAV_MAX_KEY, String(idx));
+  set({ ...next, ...extra, navIdx: idx, navMax: idx });
+}
+
+/** Line the app up with the history entry the tab is on: after a reload, or on first load. */
+function syncHistory() {
+  const saved = savedPlace(window.history.state);
+  if (!saved) {
+    window.history.replaceState({ idx: 0, ...placeOf(get()) }, '');
+    window.sessionStorage.setItem(NAV_MAX_KEY, '0');
+    return;
+  }
+  const { idx, ...place } = saved;
+  const max = Number(window.sessionStorage.getItem(NAV_MAX_KEY));
+  set({ ...place, navIdx: idx, navMax: Math.max(idx, Number.isFinite(max) ? max : 0) });
+}
+
+window.addEventListener('popstate', (e) => {
+  const saved = savedPlace(e.state);
+  if (!saved) return;
+  const { idx, ...place } = saved;
+  set({ ...place, navIdx: idx, navMax: Math.max(get().navMax, idx), modal: null, ...RANK_RESET, ...SEARCH_OFF });
+});
+
+export const goBack = () => window.history.back();
+export const goForward = () => window.history.forward();
+
 export function go(screen: Screen) {
-  set({ screen, ...SEARCH_OFF });
+  navigate({ screen }, SEARCH_OFF);
 }
 export function openPlaylist(id: string) {
-  set({ screen: 'playlist', openPl: id, modal: null, ...SEARCH_OFF });
+  navigate({ screen: 'playlist', openPl: id }, { modal: null, ...SEARCH_OFF });
 }
 export function openArtist(id: string) {
-  set({ screen: 'artist', artistId: id, modal: null, ...SEARCH_OFF });
+  navigate({ screen: 'artist', artistId: id }, { modal: null, ...SEARCH_OFF });
 }
 export function showRatings(tab: Kind) {
-  set({ screen: 'ratings', rateTab: tab, ...SEARCH_OFF });
+  navigate({ screen: 'ratings', rateTab: tab }, SEARCH_OFF);
 }
-export const setRateTab = (rateTab: Kind) => set({ rateTab });
+/** Switching tabs on the Ratings page is not a new page: Back leaves Ratings. */
+export const setRateTab = (rateTab: Kind) => navigate({ rateTab }, {}, true);
 
 /* -------------------------------------------------------------------- search */
 
@@ -310,6 +395,7 @@ const source: AudioSource = new PreviewSource({
   onTime: (pos, len) => posStore.set({ pos, len }),
   onEnded: () => next(true),
   onError: (message) => {
+    loaded = ''; // so pressing play loads the song again
     set({ playing: false });
     flash(message);
   },
@@ -329,21 +415,37 @@ async function start(id: string) {
   next(true);
 }
 
-/** Play a list from its first playable song. */
-export function playAll(list: string[]) {
+/** Play a list from its first playable song. `from` is the playlist it belongs to, if any. */
+export function playAll(list: string[], from = '') {
   const first = list.find(isPlayable);
-  if (first) playTrack(first, list);
+  if (first) playTrack(first, list, from);
   else flash('None of these songs has a preview.');
 }
 
-/** Play a song. `list` becomes the queue (defaults to just this song); unplayable songs are dropped from it. */
-export function playTrack(id: string, list?: string[]) {
+/** Play an artist's songs from the first playable one, fetching the list first if needed. */
+export async function playArtist(id: string) {
+  audioTap(); // inside the click, before the wait, or the browser may refuse to start the sound
+  try {
+    const tracks = (await loadArtistTracks(id)).filter(isPlayable);
+    if (tracks.length) playTrack(tracks[0], tracks);
+    else flash(`None of ${artistOf(id).name}’s songs has a preview.`);
+  } catch (e) {
+    console.error(e);
+    flash('Could not reach the Crate API server.');
+  }
+}
+
+/**
+ * Play a song. `list` becomes the queue (defaults to just this song); unplayable songs are dropped from it.
+ * `from` is the playlist the list is, if any.
+ */
+export function playTrack(id: string, list?: string[], from = '') {
   if (!isPlayable(id)) {
     flash(`No preview available for “${trackOf(id).title}”.`);
     return;
   }
   const queue = (list && list.length ? list : [id]).filter((x) => x === id || isPlayable(x));
-  set({ cur: id, queue, playing: true });
+  set({ cur: id, queue, playFrom: from, playing: true });
   void start(id);
 }
 
@@ -611,7 +713,8 @@ export function renamePlaylist(plId: string, name: string) {
 }
 
 export function deletePlaylist(plId: string) {
-  set({ modal: null, screen: 'playlists', playlists: get().playlists.filter((p) => p.id !== plId) });
+  // Replace, so Back does not return to the page of a playlist that is gone.
+  navigate({ screen: 'playlists' }, { modal: null, playlists: get().playlists.filter((p) => p.id !== plId) }, true);
 }
 
 /* ----------------------------------------------------------- recommendations */

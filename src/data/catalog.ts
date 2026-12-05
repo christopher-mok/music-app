@@ -155,6 +155,16 @@ export function tracksByArtist(id: string): string[] | undefined {
   return undefined;
 }
 
+/** An artist's song ids (playable first), fetched if not already here. */
+export async function loadArtistTracks(id: string): Promise<string[]> {
+  const cached = ARTIST_TRACKS[id];
+  if (cached) return cached;
+  const b = await get<Bundle>(`/api/artists/${q(id)}/tracks`);
+  ARTIST_TRACKS[id] = b.tracks.map((t) => t.id);
+  ingest(b);
+  return ARTIST_TRACKS[id];
+}
+
 export interface SearchResult {
   songs: string[];
   artists: string[];
@@ -176,7 +186,7 @@ export async function loadPool(genre: string): Promise<string[]> {
 /** The most common genres in the catalogue (lower-case). */
 export const loadGenres = () => get<string[]>('/api/genres?limit=16');
 
-/** A fresh 30s Deezer preview URL, or null if Deezer has none. */
+/** A fresh 30s Deezer preview URL, or null if Deezer has none. Throws when the lookup itself failed. */
 export async function previewUrl(trackId: string): Promise<string | null> {
   const r = await get<{ url: string | null }>(`/api/preview/${q(trackId)}`);
   return r.url;

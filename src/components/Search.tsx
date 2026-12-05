@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { USER, search, type SearchResult } from '../data/catalog';
-import { closeSearch, go, openSearch, setQuery, useCrate } from '../state/crate';
+import { closeSearch, go, goBack, goForward, openSearch, setQuery, useCrate } from '../state/crate';
 import { ArtistRow } from './ArtistRow';
+import { Icon } from './Icon';
 import { SongRow } from './SongRow';
 
-/** Pinned bar above every page: the search field and the profile button. */
+/** Pinned bar above every page: Home (phone width only), back and forward, the search field and the profile button. */
 export function TopBar() {
-  const { q, searching } = useCrate();
+  const { q, searching, navIdx, navMax, screen } = useCrate();
   const input = useRef<HTMLInputElement>(null);
 
   const cancel = () => {
@@ -17,6 +18,23 @@ export function TopBar() {
   return (
     <div className="topbar">
       <div className="container topbar-inner">
+        <div className="nav-arrows">
+          <button
+            className={`icon-btn home-btn${screen === 'home' ? ' is-on' : ''}`}
+            onClick={() => go('home')}
+            aria-label="Home"
+            aria-current={screen === 'home' ? 'page' : undefined}
+            title="Home"
+          >
+            <Icon name="home" />
+          </button>
+          <button className="icon-btn" onClick={goBack} disabled={navIdx <= 0} aria-label="Back" title="Back">
+            <Icon name="left" />
+          </button>
+          <button className="icon-btn" onClick={goForward} disabled={navIdx >= navMax} aria-label="Forward" title="Forward">
+            <Icon name="right" />
+          </button>
+        </div>
         <input
           ref={input}
           type="search"

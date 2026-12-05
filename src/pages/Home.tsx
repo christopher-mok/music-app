@@ -1,9 +1,10 @@
-import { Avatar, Cover } from '../components/Cover';
+import { Avatar, PlayCover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
 import { artistOf, isPlayable, trackOf, USER, tracksByArtist } from '../data/catalog';
 import { score } from '../lib/elo';
 import { order, plural } from '../lib/util';
-import { go, openArtist, openPlaylist, openRank, playTrack, useCrate } from '../state/crate';
+import { go, openArtist, openRank, playTrack, useCrate } from '../state/crate';
+import { PlaylistCard } from './Playlists';
 
 /** The song to feature: something unranked by the user's highest-ranked artist that has one. */
 function pickFeature(unranked: string[], artistOrder: string[]): { id: string; why: string } | null {
@@ -53,7 +54,7 @@ export function Home() {
           <section className="panel lead">
             <span className="eyebrow">Picked for you</span>
             <div className="feature">
-              <Cover trackId={feature.id} size={76} radius={12} />
+              <PlayCover trackId={feature.id} size={76} radius={12} onPlay={() => playTrack(feature.id)} />
               <div className="row-text">
                 <span className="feature-title">{trackOf(feature.id).title}</span>
                 <span className="muted">
@@ -83,12 +84,7 @@ export function Home() {
         </div>
         <div className="shelf">
           {playlists.map((p) => (
-            <button key={p.id} className="playlist-card card" onClick={() => openPlaylist(p.id)}>
-              <span className="playlist-cover" style={{ background: p.color }}>
-                {p.name}
-              </span>
-              <span className="playlist-count">{plural(p.ids.length, 'song')}</span>
-            </button>
+            <PlaylistCard key={p.id} playlist={p} />
           ))}
         </div>
       </section>
@@ -101,13 +97,13 @@ export function Home() {
             const tracks = (tracksByArtist(id) ?? []).filter(isPlayable);
             return (
               <div key={id} className="artist-card">
-                <button className="artist-card-main" onClick={() => openArtist(id)} aria-label={`Open ${artistOf(id).name}`}>
+                <div className="artist-card-main" onClick={() => openArtist(id)}>
                   <Avatar artistId={id} size={64} />
-                  <span className="row-text">
+                  <button className="row-text" aria-label={`Open ${artistOf(id).name}`}>
                     <span className="row-title">{artistOf(id).name}</span>
                     <span className="row-sub">{artistOf(id).genre || ' '}</span>
-                  </span>
-                </button>
+                  </button>
+                </div>
                 <div className="actions is-center">
                   <button className="btn btn-dark btn-small" disabled={!tracks.length} onClick={() => playTrack(tracks[0], tracks)} aria-label={`Play ${artistOf(id).name}`}>
                     Play

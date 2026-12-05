@@ -19,8 +19,8 @@ Open http://localhost:5173. The API runs on port 8787 (change it with `API_PORT`
 
 - `src/`: React app. State and actions are in `state/crate.ts`.
 - `server/index.ts`: Express API for the catalogue and preview links.
-- `server/userStore.ts`, `server/userRoutes.ts`: saved Elo ratings, 0–10 ratings, matchups and playlists (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
-- `server/art.ts`: album covers and artist pictures (`/api/art`). Each is looked up at Deezer the first time it is shown, and the link is kept in `.data/art.db` (also ignored by git; set `ART_DB` to move it). Items Deezer has no image for keep the generated cover.
+- `server/userStore.ts`, `server/userRoutes.ts`: saved Elo ratings, 0–10 ratings (shown as five stars with half stars), matchups and playlists (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
+- `server/art.ts`: every Deezer lookup, through one rate-limited queue: preview links (`/api/preview`, served first) and album covers and artist pictures (`/api/art`). Each is looked up at Deezer the first time it is shown, and the link is kept in `.data/art.db` (also ignored by git; set `ART_DB` to move it). Items Deezer has no image for keep the generated cover.
 - `music_data/`: Python data pipeline, its databases, and the bundle the server reads.
 
 ## Ranking

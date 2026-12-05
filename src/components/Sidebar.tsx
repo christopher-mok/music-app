@@ -49,12 +49,12 @@ export function Sidebar() {
   );
 }
 
-/** Replaces the sidebar at phone width. */
+/** Replaces the sidebar at phone width. Home is not here: at that width it is the button at the top left (see TopBar). */
 export function TabBar() {
   const { screen } = useCrate();
   return (
     <nav className="tabbar" aria-label="Main, compact">
-      {NAV.map((item) => (
+      {NAV.filter((item) => item.screen !== 'home').map((item) => (
         <button
           key={item.screen}
           className={isActive(item.screen, screen) ? 'is-active' : ''}

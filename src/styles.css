@@ -359,7 +359,7 @@ input[type='range'] {
   color: #fff;
 }
 
-/* The user's own 0-10 rating (ScorePicker). */
+/* The user's own rating, as stars (ScorePicker). */
 .score-picker {
   display: flex;
   flex-direction: column;
@@ -379,29 +379,65 @@ input[type='range'] {
   gap: 6px;
 }
 
-.score-btn {
-  display: inline-flex;
+/* Five stars; each has a grey outline, a filled copy clipped to 0, 50 or 100%, and two invisible half-width buttons. */
+.stars {
+  display: flex;
+}
+
+.star {
+  position: relative;
+  width: 36px;
+  height: 44px;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 40px;
-  min-height: 44px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #fff;
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
-.score-btn:hover {
-  background: var(--hover);
+.star svg {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  fill: var(--surface-2);
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 
-.score-btn[aria-pressed='true'] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: #fff;
+.star-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.star-fill svg {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+
+/* While the cursor is choosing, the fill is the accent colour, so a preview never looks like the saved rating. */
+.star.is-preview .star-fill svg {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+.star-half {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  border-radius: 6px;
+}
+
+.star-half.is-left {
+  left: 0;
+}
+
+.star-half.is-right {
+  right: 0;
 }
 
 .score-clear {
@@ -562,6 +598,23 @@ input[type='range'] {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.nav-arrows {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+/* Home lives in the sidebar on wide screens, and here at phone width. */
+.home-btn {
+  display: none;
+}
+
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+  background: transparent;
 }
 
 .search-input {
@@ -746,7 +799,7 @@ input[type='range'] {
   overflow: hidden;
 }
 
-.cover span {
+.cover-dot {
   position: absolute;
   width: 70%;
   height: 70%;
@@ -763,6 +816,101 @@ input[type='range'] {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Thumbnails that play something: dimmed a little, with a play mark in the corner, while hovered or focused. */
+.thumb-btn {
+  flex: none;
+  display: flex;
+}
+
+.has-play::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(17, 20, 24, 0.22);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.play-badge {
+  position: absolute;
+  z-index: 1;
+  right: 6%;
+  bottom: 6%;
+  width: clamp(20px, 30%, 44px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(17, 20, 24, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.play-badge.is-center {
+  inset: 0;
+  margin: auto;
+  width: clamp(20px, 45%, 48px);
+}
+
+.thumb-btn.is-round {
+  border-radius: 50%;
+}
+
+.row-main.is-link,
+.artist-card-main {
+  cursor: pointer;
+}
+
+.play-badge svg {
+  width: 58%;
+  height: 58%;
+}
+
+button.row-main:hover .has-play::after,
+button.row-main:focus-visible .has-play::after,
+.thumb-btn:hover .has-play::after,
+.thumb-btn:focus-visible .has-play::after,
+.playlist-card:hover .has-play::after,
+.hero-cover:hover::after,
+button.row-main:hover .play-badge,
+button.row-main:focus-visible .play-badge,
+.thumb-btn:hover .play-badge,
+.thumb-btn:focus-visible .play-badge,
+.playlist-card:hover .play-badge,
+.hero-cover:hover .play-badge,
+.play-badge.is-button:focus-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* The play mark as its own button (playlist covers): it changes colour under the cursor, and only it plays. */
+.play-badge.is-button {
+  transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.play-badge.is-button:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* No hover on touch screens, so the button is always there. */
+@media (hover: none) {
+  .play-badge.is-button {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Text that links somewhere, inside a line of ordinary text (the player's artist and playlist). */
+.text-link:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 /* A real cover or artist picture, laid over the generated one. */
@@ -844,9 +992,22 @@ input[type='range'] {
   padding: 10px 10px 14px;
   border-radius: 22px;
   background: #fff;
+  cursor: pointer;
+}
+
+.playlist-card:hover,
+.artist-card:hover {
+  background: var(--hover);
+}
+
+.duel-card:hover,
+.seed-options button:hover {
+  background: var(--surface-2);
 }
 
 .playlist-cover {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: flex-end;
   width: 100%;
@@ -879,6 +1040,7 @@ input[type='range'] {
 }
 
 .artist-card {
+  transition: background-color 0.15s ease;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -919,6 +1081,8 @@ input[type='range'] {
 }
 
 .hero-cover {
+  position: relative;
+  overflow: hidden;
   flex: none;
   width: 160px;
   height: 160px;
@@ -1328,6 +1492,14 @@ input[type='range'] {
 
   .tabbar {
     display: flex;
+  }
+
+  .home-btn {
+    display: flex;
+  }
+
+  .topbar-inner {
+    gap: 6px;
   }
 
   .topbar {

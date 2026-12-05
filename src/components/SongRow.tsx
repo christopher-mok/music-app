@@ -13,9 +13,11 @@ interface Props {
   rank?: number;
   /** Show the user's score instead of the duration when the song is ranked. */
   showScore?: boolean;
+  /** The playlist `list` is, if any, so the player can link back to it. */
+  from?: string;
 }
 
-export function SongRow({ id, list, rank, showScore }: Props) {
+export function SongRow({ id, list, rank, showScore, from }: Props) {
   const { cur, songElo, hl } = useCrate();
   const track = trackOf(id);
   const artist = artistOf(track.artistId);
@@ -27,12 +29,12 @@ export function SongRow({ id, list, rank, showScore }: Props) {
     <div className={`row${moved ? ' is-moved' : ''}${playable ? '' : ' is-unplayable'}`}>
       <button
         className="row-main"
-        onClick={() => playTrack(id, list)}
+        onClick={() => playTrack(id, list, from)}
         aria-disabled={!playable}
         aria-label={playable ? `Play ${track.title} by ${artist.name}` : `${track.title} by ${artist.name}, no preview available`}
       >
         {rank !== undefined && <span className={`row-rank${rank <= 3 ? ' is-top' : ''}`}>{rank}</span>}
-        <Cover trackId={id} />
+        <Cover trackId={id} plays={playable} />
         <span className="row-text">
           <span className={`row-title${cur === id ? ' is-current' : ''}`}>{track.title}</span>
           <span className="row-sub">{artist.name}</span>

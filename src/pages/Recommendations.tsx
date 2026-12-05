@@ -1,4 +1,4 @@
-import { Cover } from '../components/Cover';
+import { PlayCover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
 import { artistOf, trackOf } from '../data/catalog';
 import {
@@ -69,7 +69,7 @@ export function Recommendations() {
       {latest?.type === 'song' && (
         <section className="panel stack-14">
           <div className="feature">
-            <Cover trackId={latest.id} size={88} radius={14} />
+            <PlayCover trackId={latest.id} size={88} radius={14} onPlay={() => playTrack(latest.id)} />
             <div className="row-text">
               <span className="feature-title is-large">{trackOf(latest.id).title}</span>
               <span className="muted">

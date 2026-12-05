@@ -3,6 +3,8 @@ import { score } from '../lib/elo';
 import { fmt } from '../lib/util';
 import {
   next,
+  openArtist,
+  openPlaylist,
   openQueue,
   openRank,
   prev,
@@ -41,11 +43,12 @@ export function SeekBar() {
 }
 
 export function PlayerBar() {
-  const { cur, playing, shuffle, repeat, vol, songElo, toast, visualizer: isVisualizerOn } = useCrate();
+  const { cur, playing, shuffle, repeat, vol, songElo, toast, playFrom, playlists, visualizer: isVisualizerOn } = useCrate();
   if (!cur) return <footer className="player" aria-label="Player" />;
   const track = trackOf(cur);
   const artist = artistOf(track.artistId);
   const ranked = cur in songElo;
+  const from = playFrom ? playlists.find((p) => p.id === playFrom) : undefined;
 
   return (
     <footer className="player" aria-label="Player">
@@ -57,7 +60,23 @@ export function PlayerBar() {
             <span className="source-tag" title="30-second preview from Deezer">Preview</span>
           </span>
           <span className={`row-sub${toast ? ' player-toast' : ''}`} role="status">
-            {toast || `${artist.name}${artist.genre ? ` · ${artist.genre}` : ''}`}
+            {toast || (
+              <>
+                <button className="text-link" onClick={() => openArtist(artist.id)}>
+                  {artist.name}
+                </button>
+                {from ? (
+                  <>
+                    {' · '}
+                    <button className="text-link" onClick={() => openPlaylist(from.id)}>
+                      {from.name}
+                    </button>
+                  </>
+                ) : (
+                  artist.genre && ` · ${artist.genre}`
+                )}
+              </>
+            )}
           </span>
         </div>
       </div>

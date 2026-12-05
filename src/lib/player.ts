@@ -86,7 +86,9 @@ export class PreviewSource implements AudioSource {
     try {
       url = await previewUrl(track.id);
     } catch {
-      url = null;
+      // The lookup failed (server down, offline, rate limit). That says nothing about the song.
+      if (id === this.loadId) this.events.onError('Could not load the preview. Check your connection and press play to try again.');
+      return 'cancelled';
     }
     if (id !== this.loadId) return 'cancelled';
     if (!url) return 'unavailable';

@@ -237,7 +237,7 @@ function QueueDialog() {
       <p className="muted small">{note}</p>
       <div className="list">
         {list.map((id) => (
-          <SongRow key={id} id={id} list={s.queue} />
+          <SongRow key={id} id={id} list={s.queue} from={s.playFrom} />
         ))}
       </div>
     </Shell>

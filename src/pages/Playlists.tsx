@@ -1,7 +1,28 @@
+import { PlayButton } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
 import { trackOf } from '../data/catalog';
 import { plural } from '../lib/util';
+import type { Playlist } from '../types';
 import { go, openNewPlaylist, openPlaylist, openRenamePlaylist, playAll, useCrate } from '../state/crate';
+
+/**
+ * A playlist tile. Clicking it anywhere opens the playlist, except the play
+ * button on the cover, which plays it. `detail` adds the description line.
+ */
+export function PlaylistCard({ playlist: p, detail = false }: { playlist: Playlist; detail?: boolean }) {
+  return (
+    <div className="playlist-card card" onClick={() => openPlaylist(p.id)}>
+      <span className="playlist-cover has-play" style={{ background: p.color }}>
+        {p.name}
+        <PlayButton label={`Play ${p.name}`} onPlay={() => playAll(p.ids, p.id)} />
+      </span>
+      <button className="playlist-meta" aria-label={`Open ${p.name}, ${plural(p.ids.length, 'song')}`}>
+        {detail && <span className="row-sub">{p.desc}</span>}
+        <span className="playlist-count">{plural(p.ids.length, 'song')}</span>
+      </button>
+    </div>
+  );
+}
 
 export function Playlists() {
   const { playlists } = useCrate();
@@ -20,15 +41,7 @@ export function Playlists() {
       </div>
       <div className="grid playlist-grid">
         {playlists.map((p) => (
-          <button key={p.id} className="playlist-card card" onClick={() => openPlaylist(p.id)}>
-            <span className="playlist-cover" style={{ background: p.color }}>
-              {p.name}
-            </span>
-            <span className="playlist-meta">
-              <span className="row-sub">{p.desc}</span>
-              <span className="playlist-count">{plural(p.ids.length, 'song')}</span>
-            </span>
-          </button>
+          <PlaylistCard key={p.id} playlist={p} detail />
         ))}
       </div>
     </>
@@ -44,7 +57,9 @@ export function PlaylistDetail() {
   return (
     <>
       <header className="hero">
-        <span className="hero-cover" aria-hidden="true" style={{ background: playlist.color }} />
+        <span className="hero-cover has-play" style={{ background: playlist.color }}>
+          <PlayButton label={`Play ${playlist.name}`} onPlay={() => playAll(playlist.ids, playlist.id)} />
+        </span>
         <div className="hero-text">
           <span className="eyebrow">Playlist</span>
           <h1>{playlist.name}</h1>
@@ -53,7 +68,7 @@ export function PlaylistDetail() {
             {plural(playlist.ids.length, 'song')} · {minutes} min
           </span>
           <div className="actions">
-            <button className="btn btn-primary" disabled={!playlist.ids.length} onClick={() => playAll(playlist.ids)}>
+            <button className="btn btn-primary" disabled={!playlist.ids.length} onClick={() => playAll(playlist.ids, playlist.id)}>
               Play all
             </button>
             <button className="btn btn-outline" onClick={() => openRenamePlaylist(playlist.id)}>
@@ -67,7 +82,7 @@ export function PlaylistDetail() {
       ) : (
         <div className="list">
           {playlist.ids.map((id) => (
-            <SongRow key={id} id={id} list={playlist.ids} />
+            <SongRow key={id} id={id} list={playlist.ids} from={playlist.id} />
           ))}
         </div>
       )}

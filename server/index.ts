@@ -29,7 +29,7 @@ const USER_DB = process.env.USER_DB ?? join(dirname(fileURLToPath(import.meta.ur
 if (USER_DB !== ':memory:') mkdirSync(dirname(USER_DB), { recursive: true });
 const users = new UserStore(USER_DB);
 
-/* Cover and artist image links, looked up from Deezer once and kept here (see art.ts). */
+/* Deezer lookups: preview links, and cover and artist image links, which are kept here (see art.ts). */
 const ART_DB = process.env.ART_DB ?? join(dirname(fileURLToPath(import.meta.url)), '..', '.data', 'art.db');
 if (ART_DB !== ':memory:') mkdirSync(dirname(ART_DB), { recursive: true });
 const art = new ArtService(ART_DB, {
@@ -252,11 +252,14 @@ app.get('/api/art/artist/:mbid', route(async (req, res) => {
   res.json({ url: await art.artistArt(req.params.mbid) });
 }));
 
-/** A fresh 30s Deezer preview URL (the package caches it for 10 minutes). */
+/** A fresh 30s Deezer preview URL: { url } (null when Deezer has none). 503 when Deezer could not be asked. */
 app.get('/api/preview/:id', route(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'bad track id' });
-  res.json({ url: await md.getPreviewUrl(id) });
+  const url = await art.previewUrl(id);
+  // Deezer could not be asked (offline, rate-limited): not the same as "this song has no preview".
+  if (url === 'retry') return res.status(503).json({ error: 'preview lookup failed, try again' });
+  res.json({ url });
 }));
 
 app.listen(PORT, () => {

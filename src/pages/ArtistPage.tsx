@@ -1,4 +1,4 @@
-import { Avatar } from '../components/Cover';
+import { PlayAvatar } from '../components/Cover';
 import { ScorePicker } from '../components/ScorePicker';
 import { SongRow } from '../components/SongRow';
 import { artistOf, isPlayable, tracksByArtist } from '../data/catalog';
@@ -16,7 +16,7 @@ export function ArtistPage() {
   return (
     <>
       <header className="hero is-center">
-        <Avatar artistId={artistId} size={128} />
+        <PlayAvatar artistId={artistId} size={128} />
         <div className="hero-text">
           <span className="eyebrow">{artist.genres.slice(0, 3).join(' · ')}</span>
           <h1>{artist.name}</h1>

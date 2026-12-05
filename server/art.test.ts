@@ -26,6 +26,7 @@ const source: ArtSource = {
 
 const pic = (name: string) => `https://img.example/artist/${name}.jpg`;
 const cover = (id: string) => `https://img.example/cover/${id}.jpg`;
+const prev = (id: string) => `https://audio.example/${id}.mp3`;
 
 let deezer: Record<string, DeezerArt>;
 let calls: string[];
@@ -33,12 +34,12 @@ let art: ArtService;
 
 beforeEach(() => {
   deezer = {
-    d1: { cover: cover('d1'), artistName: 'Radiohead', artistPicture: pic('radiohead') },
-    d2: { cover: cover('d2'), artistName: 'Radiohead', artistPicture: pic('radiohead') },
-    d4: { cover: cover('d4'), artistName: 'the killers', artistPicture: pic('killers') },
+    d1: { preview: prev('d1'), cover: cover('d1'), artistName: 'Radiohead', artistPicture: pic('radiohead') },
+    d2: { preview: prev('d2'), cover: cover('d2'), artistName: 'Radiohead', artistPicture: pic('radiohead') },
+    d4: { preview: prev('d4'), cover: cover('d4'), artistName: 'the killers', artistPicture: pic('killers') },
     // Filed under the headline act at Deezer, not our artist.
-    d5: { cover: cover('d5'), artistName: 'Someone Famous', artistPicture: pic('famous') },
-    d6: { cover: cover('d6'), artistName: 'Guest Singer', artistPicture: pic('guest') },
+    d5: { preview: prev('d5'), cover: cover('d5'), artistName: 'Someone Famous', artistPicture: pic('famous') },
+    d6: { preview: prev('d6'), cover: cover('d6'), artistName: 'Guest Singer', artistPicture: pic('guest') },
   };
   calls = [];
   art = new ArtService(
@@ -82,7 +83,7 @@ describe('track covers', () => {
   test('a failed lookup is not remembered, so it is tried again', async () => {
     deezer.d1 = 'retry';
     assert.equal(await art.trackArt(1), null);
-    deezer.d1 = { cover: cover('d1'), artistName: 'Radiohead', artistPicture: null };
+    deezer.d1 = { preview: prev('d1'), cover: cover('d1'), artistName: 'Radiohead', artistPicture: null };
     assert.equal(await art.trackArt(1), cover('d1'));
     assert.deepEqual(calls, ['d1', 'd1']);
   });
@@ -122,8 +123,59 @@ describe('artist pictures', () => {
   test('a failed lookup leaves the artist to be tried again', async () => {
     deezer.d4 = 'retry';
     assert.equal(await art.artistArt('killers'), null);
-    deezer.d4 = { cover: null, artistName: 'The Killers', artistPicture: pic('killers') };
+    deezer.d4 = { preview: prev('d4'), cover: null, artistName: 'The Killers', artistPicture: pic('killers') };
     assert.equal(await art.artistArt('killers'), pic('killers'));
+  });
+});
+
+describe('previews', () => {
+  test('a preview link is looked up, then reused for a while', async () => {
+    assert.equal(await art.previewUrl(1), prev('d1'));
+    assert.equal(await art.previewUrl(1), prev('d1'));
+    assert.deepEqual(calls, ['d1']);
+  });
+
+  test('the preview lookup also saves the cover and artist picture', async () => {
+    await art.previewUrl(1);
+    assert.equal(await art.trackArt(1), cover('d1'));
+    assert.equal(await art.artistArt('radiohead'), pic('radiohead'));
+    assert.deepEqual(calls, ['d1']);
+  });
+
+  test('a cover lookup leaves the preview ready', async () => {
+    await art.trackArt(1);
+    assert.equal(await art.previewUrl(1), prev('d1'));
+    assert.deepEqual(calls, ['d1']);
+  });
+
+  test('a song Deezer has no preview for gives null', async () => {
+    deezer.d1 = { preview: null, cover: cover('d1'), artistName: 'Radiohead', artistPicture: null };
+    assert.equal(await art.previewUrl(1), null);
+    assert.equal(await art.previewUrl(3), null);
+    assert.equal(await art.previewUrl(999), null);
+  });
+
+  test('a failed lookup is reported as retry, not as "no preview", and is not remembered', async () => {
+    deezer.d1 = 'retry';
+    assert.equal(await art.previewUrl(1), 'retry');
+    deezer.d1 = { preview: prev('d1'), cover: null, artistName: 'Radiohead', artistPicture: null };
+    assert.equal(await art.previewUrl(1), prev('d1'));
+  });
+
+  test('a lookup that throws counts as a failure', async () => {
+    const broken = new ArtService(':memory:', source, async () => {
+      throw new Error('network down');
+    }, 0);
+    assert.equal(await broken.previewUrl(1), 'retry');
+    assert.equal(await broken.trackArt(2), null);
+  });
+
+  test('previews jump ahead of covers that are already waiting', async () => {
+    const covers = [art.trackArt(1), art.trackArt(2), art.trackArt(4), art.trackArt(5)];
+    const preview = art.previewUrl(6);
+    await Promise.all([...covers, preview]);
+    // d1 was already under way; the preview goes next, before the other covers.
+    assert.deepEqual(calls, ['d1', 'd6', 'd2', 'd4', 'd5']);
   });
 });
 

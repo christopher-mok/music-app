@@ -1,7 +1,7 @@
 import { artistOf } from '../data/catalog';
 import { score } from '../lib/elo';
 import { openArtist, openRank, useCrate } from '../state/crate';
-import { Avatar } from './Cover';
+import { PlayAvatar } from './Cover';
 
 interface Props {
   id: string;
@@ -20,15 +20,16 @@ export function ArtistRow({ id, rank, action = true }: Props) {
 
   return (
     <div className={`row${moved ? ' is-moved' : ''}`}>
-      <button className="row-main" onClick={() => openArtist(id)} aria-label={`Open ${artist.name}`}>
+      {/* The picture plays the artist; anywhere else on the row opens their page. */}
+      <div className="row-main is-link" onClick={() => openArtist(id)}>
         {rank !== undefined && <span className={`row-rank${rank <= 3 ? ' is-top' : ''}`}>{rank}</span>}
-        <Avatar artistId={id} />
-        <span className="row-text">
+        <PlayAvatar artistId={id} />
+        <button className="row-text" aria-label={`Open ${artist.name}`}>
           <span className="row-title">{artist.name}</span>
           <span className="row-sub">{artist.genre}</span>
-        </span>
+        </button>
         {ranked && <span className="row-score">{score(artistElo[id])}</span>}
-      </button>
+      </div>
       {action ? (
         <button className="btn btn-outline btn-small" onClick={() => openRank('artists', id)} aria-label={`${label} ${artist.name}`}>
           {label}
