@@ -15,7 +15,7 @@ import { mkdirSync } from 'node:fs';
 import { ArtService } from './art';
 import { type Catalogue, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
-import { type SimSource, recommendRoutes } from './recommend';
+import { type SimSource, rank, recommendRoutes } from './recommend';
 
 /* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -241,6 +241,25 @@ const sim: SimSource = {
         .all(...(genre ? [genre, limit] : [limit])) as { id: number }[]
     ).map((r) => String(r.id)),
 };
+
+/* artist page data: catalogue facts + closest artists uner recommender's blended signals */
+app.get('/api/artists/:mbid/details', route((req, res) => {
+  const a = md.getArtist(req.params.mbid);
+  if (!a) return res.status(404).json({ error: 'unknown artist' });
+  const similar = rank(new Map([[a.mbid, 1]]), sim).slice(0, 8).map((c) => c.mbid);
+  res.json({
+    ...bundle([], similar),
+    similar,
+    info: {
+      type: a.artist_type,
+      country: a.country,
+      beginYear: a.begin_year,
+      endYear: a.end_year,
+      popularity: a.popularity_percentile,
+      aliases: a.aliases.filter((n) => n !== a.name).slice(0, 3),
+    },
+  });
+}));
 
 const tracksBundle = (ids: string[]) =>
   bundle(rows(`SELECT ${TRACK_COLS} FROM tracks t WHERE t.id IN (${ids.map(() => '?').join(',')})`, ...ids.map(Number)));
