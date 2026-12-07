@@ -1,5 +1,6 @@
 import { PlayCover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
+import { ColdStartNote, WhyPanel } from '../components/WhyPanel';
 import { artistOf, trackOf } from '../data/catalog';
 import {
   openRank,
@@ -89,6 +90,11 @@ export function Recommendations() {
               Add to playlist
             </button>
           </div>
+          {latest.coldStart ? (
+            <ColdStartNote text="This pick is not based on your ratings yet." />
+          ) : (
+            latest.why && <WhyPanel key={latest.id} why={latest.why} defaultOpen />
+          )}
         </section>
       )}
 
@@ -106,9 +112,10 @@ export function Recommendations() {
               {latest.saved ? 'Saved to playlists' : 'Save to playlists'}
             </button>
           </div>
+          {latest.coldStart && <ColdStartNote text="These songs are not based on your ratings yet." />}
           <div className="list">
             {latest.ids.map((id) => (
-              <SongRow key={id} id={id} list={latest.ids} />
+              <SongRow key={id} id={id} list={latest.ids} why={latest.whys?.[id]} />
             ))}
           </div>
         </section>

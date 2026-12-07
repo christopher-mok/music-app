@@ -39,11 +39,41 @@ export interface SimSource {
 export interface Why {
   seeds: { id: string; name: string; signal: Signal; amount: number }[];
   sharedGenres: string[];
+  /**
+   * Sum of the candidate's positive contributions, so each seed's share is
+   * amount / total. Leaves out negative (disliked-artist) contributions and the
+   * popularity and prompt adjustments, so it is not the candidate's final score.
+   */
+  total: number;
+  /** Prompt words this candidate matched. */
+  matched: string[];
+  /** For each seed: where it came from and how many rated songs contributed. */
+  seedsOrigin: Record<string, { via: 'artist' | 'songs'; songCount?: number }>;
 }
 
+/** Seed info with origin tracking for transparent UI explanations. */
+export interface SeedInfo {
+  weight: number;
+  via: 'artist' | 'songs';
+  songCount?: number;
+}
+
+export type SeedSource = Map<string, SeedInfo>;
+
 export type Rec =
-  | { type: 'song'; id: string; reason: string; why?: Why }
-  | { type: 'pl'; name: string; note: string; ids: string[]; prompt: string; saved: boolean; why?: Why };
+  | { type: 'song'; id: string; reason: string; why?: Why; coldStart?: boolean }
+  | {
+      type: 'pl';
+      name: string;
+      note: string;
+      ids: string[];
+      prompt: string;
+      saved: boolean;
+      why?: Why;
+      /** Track id -> why that song was picked. */
+      whys?: Record<string, Why>;
+      coldStart?: boolean;
+    };
 
 export interface Contribution {
   seed: string;
@@ -105,18 +135,32 @@ const weightOf = (elo: number) => Math.max(-1, Math.min(1, (elo - 1500) / 500));
  * drown out the rest.
  */
 export function seedsOf(state: UserState, src: SimSource): Map<string, number> {
+  return new Map([...seedSourceOf(state, src)].map(([id, info]) => [id, info.weight]));
+}
+
+/**
+ * Returns seed info with origin tracking: whether the seed came from a direct
+ * artist rating (`via: 'artist'`) or from an average over rated songs
+ * (`via: 'songs', songCount`). Used by `whyOf` for transparent explanations.
+ */
+export function seedSourceOf(state: UserState, src: SimSource): SeedSource {
   const fromSongs = new Map<string, number[]>();
   for (const [trackId, elo] of Object.entries(state.songElo)) {
     const a = src.artistOfTrack(trackId);
     if (a) fromSongs.set(a, [...(fromSongs.get(a) ?? []), weightOf(elo)]);
   }
-  const all = new Map<string, number>();
-  for (const [a, ws] of fromSongs) all.set(a, ws.reduce((s, w) => s + w, 0) / ws.length);
-  for (const [a, elo] of Object.entries(state.artistElo)) all.set(a, weightOf(elo));
+  const all = new Map<string, SeedInfo>();
+  for (const [a, ws] of fromSongs) {
+    all.set(a, { weight: ws.reduce((s, w) => s + w, 0) / ws.length, via: 'songs', songCount: ws.length });
+  }
+  // Direct artist ratings override song-based ones.
+  for (const [a, elo] of Object.entries(state.artistElo)) {
+    all.set(a, { weight: weightOf(elo), via: 'artist' });
+  }
 
-  const sorted = [...all].filter(([, w]) => w !== 0).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
-  const pos = sorted.filter(([, w]) => w > 0).slice(0, MAX_POSITIVE_SEEDS);
-  const neg = sorted.filter(([, w]) => w < 0).slice(0, MAX_NEGATIVE_SEEDS);
+  const sorted = [...all.entries()].filter(([, info]) => info.weight !== 0).sort((x, y) => Math.abs(y[1].weight) - Math.abs(x[1].weight));
+  const pos = sorted.filter(([, info]) => info.weight > 0).slice(0, MAX_POSITIVE_SEEDS);
+  const neg = sorted.filter(([, info]) => info.weight < 0).slice(0, MAX_NEGATIVE_SEEDS);
   return new Map([...pos, ...neg]);
 }
 
@@ -190,13 +234,32 @@ function phrase(signal: Signal, seed: string, cand: string): string {
   }
 }
 
-/** The structured explanation: the candidate's two largest positive contributions. */
+/**
+ * The structured explanation: the candidate's two largest positive
+ * contributions, plus the total raw score, matched prompt words, and
+ * each seed's origin (direct artist rating vs. average over songs).
+ */
 export function whyOf(c: Candidate, src: SimSource): Why {
   const top = c.contributions.filter((x) => x.amount > 0).slice(0, 2);
+  const total = c.contributions.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
   return {
     seeds: top.map((x) => ({ id: x.seed, name: name(src, x.seed), signal: x.signal, amount: x.amount })),
     sharedGenres: top.length ? src.sharedGenres(top[0].seed, c.mbid).slice(0, 3) : [],
+    total,
+    matched: c.matched,
+    seedsOrigin: {},
   };
+}
+
+/** Augments `why` with seed origin info from `seedSrc`. */
+export function whyOfWithSeedSrc(c: Candidate, src: SimSource, seedSrc: SeedSource): Why {
+  const base = whyOf(c, src);
+  const origins: Record<string, { via: 'artist' | 'songs'; songCount?: number }> = {};
+  for (const s of base.seeds) {
+    const info = seedSrc.get(s.id);
+    if (info) origins[s.id] = { via: info.via, songCount: info.songCount };
+  }
+  return { ...base, seedsOrigin: origins };
 }
 
 export function reasonOf(c: Candidate, why: Why, src: SimSource): string {
@@ -242,23 +305,24 @@ function popularSong(src: SimSource, genre: string | null, skip: Set<string>, ra
 }
 
 function setup(state: UserState, src: SimSource, opts: Options) {
-  const seeds = seedsOf(state, src);
+  const seedSrc = seedSourceOf(state, src);
+  const seeds = new Map([...seedSrc].map(([id, info]) => [id, info.weight]));
   const liked = [...seeds.values()].filter((w) => w > 0).length;
   const few = liked < MIN_LIKED_SEEDS;
   const skip = new Set([...Object.keys(state.songElo), ...(opts.exclude ?? [])]);
   const cands = few ? [] : rank(seeds, src, opts).filter((c) => freshTracks(c, src, skip).length);
-  return { few, skip, cands, genre: opts.genre?.toLowerCase() || null, random: opts.random ?? Math.random };
+  return { few, skip, cands, genre: opts.genre?.toLowerCase() || null, random: opts.random ?? Math.random, seedSrc };
 }
 
 /** One song from a weighted draw among the top candidates. Null if nothing is playable. */
 export function recommendSong(state: UserState, src: SimSource, opts: Options = {}): Result | null {
-  const { few, skip, cands, genre, random } = setup(state, src, opts);
+  const { few, skip, cands, genre, random, seedSrc } = setup(state, src, opts);
   if (!cands.length) return popularSong(src, genre, skip, random, few);
 
   const pool = cands.slice(0, SONG_POOL);
   const c = pool[weightedIndex(pool.map((p) => p.score), random)];
   const tracks = freshTracks(c, src, skip);
-  const why = whyOf(c, src);
+  const why = whyOfWithSeedSrc(c, src, seedSrc);
   return {
     rec: { type: 'song', id: tracks[Math.floor(random() * tracks.length)], reason: reasonOf(c, why, src), why },
     coldStart: false,
@@ -270,7 +334,7 @@ export function recommendSong(state: UserState, src: SimSource, opts: Options = 
  * drawn by weight from the top candidates, so lower ones get in sometimes.
  */
 export function recommendPlaylist(state: UserState, src: SimSource, opts: Options = {}): Result | null {
-  const { few, skip, cands, genre, random } = setup(state, src, opts);
+  const { few, skip, cands, genre, random, seedSrc } = setup(state, src, opts);
   const prompt = (opts.prompt ?? '').trim();
 
   if (!cands.length) {
@@ -294,11 +358,29 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
     }
   }
 
+  // Pre-compute per-track whys from their candidate mbid → track map.
+  const mbidToTracks = new Map<string, string[]>();
+  for (const c of order) {
+    const t = tracks.get(c.mbid) ?? [];
+    const shared = t.filter((id) => ids.includes(id));
+    if (shared.length) mbidToTracks.set(c.mbid, shared);
+  }
+
   const seedNames = [...new Set(order.slice(0, 4).flatMap((c) => whyOf(c, src).seeds.map((s) => s.name)))].slice(0, 3);
-  const matched = prompt ? order.filter((c) => c.matched.length && tracks.get(c.mbid)!.some((t) => ids.includes(t))).length : 0;
+  const matched = prompt ? order.filter((c) => c.matched.length && mbidToTracks.has(c.mbid)).length : 0;
   let note = `Built from artists like ${seedNames.join(', ')}.`;
   if (prompt) note += matched ? ` ${matched} of the artists match your prompt.` : ' Nothing matched your prompt closely.';
   const top = order[0];
+
+  // Build per-track explanations: { trackId: Why }.
+  const whys: Record<string, Why> = {};
+  for (const [mbid, trackIds] of mbidToTracks) {
+    const why = whyOfWithSeedSrc(order.find((c) => c.mbid === mbid)!, src, seedSrc);
+    for (const tid of trackIds) {
+      whys[tid] = why;
+    }
+  }
+
   return {
     rec: {
       type: 'pl',
@@ -307,7 +389,8 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
       ids,
       prompt,
       saved: false,
-      why: whyOf(top, src),
+      why: whyOfWithSeedSrc(top, src, seedSrc),
+      whys,
     },
     coldStart: false,
   };

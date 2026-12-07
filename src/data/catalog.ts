@@ -182,7 +182,8 @@ export async function loadRecommendation(mode: 'song' | 'playlist', genre: strin
     `/api/recommendations?mode=${mode}&genre=${q(genre)}&prompt=${q(prompt)}&exclude=${q(exclude.join(','))}`,
   );
   ingest(b);
-  return b.rec;
+  // Kept on the rec so the page can say a pick is not personalised (US5).
+  return b.rec && { ...b.rec, coldStart: b.coldStart };
 }
 
 /** The most common genres in the catalogue (lower-case). */

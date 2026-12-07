@@ -4,6 +4,9 @@ import { fmt } from '../lib/util';
 import { openSongMenu, playTrack, useCrate } from '../state/crate';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
+import { useId, useState } from 'react';
+import type { Why } from '../types';
+import { WhyDetails } from './WhyPanel';
 
 interface Props {
   id: string;
@@ -15,9 +18,13 @@ interface Props {
   showScore?: boolean;
   /** The playlist `list` is, if any, so the player can link back to it. */
   from?: string;
+  /** Why the recommender picked this song (generated playlists). Adds a "Why?" toggle. */
+  why?: Why;
 }
 
-export function SongRow({ id, list, rank, showScore, from }: Props) {
+export function SongRow({ id, list, rank, showScore, from, why }: Props) {
+  const [open, setOpen] = useState(false);
+  const whyId = useId();
   const { cur, songElo, hl } = useCrate();
   const track = trackOf(id);
   const artist = artistOf(track.artistId);
@@ -25,7 +32,7 @@ export function SongRow({ id, list, rank, showScore, from }: Props) {
   const moved = rank !== undefined && hl?.kind === 'songs' && hl.id === id;
   const playable = isPlayable(id);
 
-  return (
+  const row = (
     <div className={`row${moved ? ' is-moved' : ''}${playable ? '' : ' is-unplayable'}`}>
       <button
         className="row-main"
@@ -48,6 +55,29 @@ export function SongRow({ id, list, rank, showScore, from }: Props) {
       <button className="icon-btn is-quiet" onClick={() => openSongMenu(id)} aria-label={`More actions for ${track.title}`}>
         <Icon name="more" />
       </button>
+      {why && (
+        <button
+          type="button"
+          className="why-row-toggle"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-controls={whyId}
+          aria-label={`Why ${track.title} was picked`}
+        >
+          Why?
+        </button>
+      )}
+    </div>
+  );
+  if (!why) return row;
+  return (
+    <div className="song-row-why">
+      {row}
+      {open && (
+        <div id={whyId} className="why-row-details fade">
+          <WhyDetails why={why} compact />
+        </div>
+      )}
     </div>
   );
 }

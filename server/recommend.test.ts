@@ -15,8 +15,10 @@ import {
   recommendPlaylist,
   recommendRoutes,
   recommendSong,
+  seedSourceOf,
   seedsOf,
   whyOf,
+  whyOfWithSeedSrc,
 } from './recommend';
 import { type UserState, UserStore } from './userStore';
 
@@ -205,6 +207,66 @@ describe('recommendSong', () => {
   test('loved songs alone are enough to personalise', () => {
     const r = recommendSong(user({}, { 'rock1-1': LOVED, 'rock2-1': LOVED, 'rock3-1': LOVED }), fake, { random: seeded() })!;
     assert.equal(r.coldStart, false);
+  });
+});
+
+describe('explanation details for the UI (US5)', () => {
+  // rock1 rated directly; rock2 only through two of its songs.
+  const state = () => user(loved('rock1', 'rock3'), { 'rock2-1': LOVED, 'rock2-2': 1700 });
+
+  test('each seed says whether it came from an artist rating or from songs', () => {
+    const src = seedSourceOf(state(), fake);
+    assert.deepEqual(src.get('rock1'), { weight: 0.8, via: 'artist' });
+    assert.equal(src.get('rock2')?.via, 'songs');
+    assert.equal(src.get('rock2')?.songCount, 2);
+    assert.deepEqual(seedsOf(state(), fake), new Map([...src].map(([id, i]) => [id, i.weight])));
+  });
+
+  test('total is the sum of positive contributions and every share is in (0, 1]', () => {
+    const seedSrc = seedSourceOf(state(), fake);
+    const seeds = seedsOf(state(), fake);
+    for (const c of rank(seeds, fake)) {
+      const why = whyOfWithSeedSrc(c, fake, seedSrc);
+      const positive = c.contributions.filter((x) => x.amount > 0).reduce((t, x) => t + x.amount, 0);
+      assert.ok(Math.abs(why.total - positive) < 1e-9);
+      for (const sd of why.seeds) {
+        assert.ok(sd.amount > 0 && sd.amount / why.total <= 1 + 1e-9, `${c.mbid}: ${sd.amount} / ${why.total}`);
+        assert.ok(seedSrc.has(sd.id), `${sd.id} is not a seed`);
+        assert.equal(why.seedsOrigin[sd.id].via, seedSrc.get(sd.id)!.via);
+      }
+    }
+  });
+
+  test('prompt matches are listed only when there is a prompt', () => {
+    const seeds = seedsOf(state(), fake);
+    const plain = rank(seeds, fake).find((c) => c.mbid === 'rock5')!;
+    assert.deepEqual(whyOf(plain, fake).matched, []);
+    const prompted = rank(seeds, fake, { prompt: 'shoegaze' }).find((c) => c.mbid === 'rock5')!;
+    assert.deepEqual(whyOf(prompted, fake).matched, ['shoegaze']);
+  });
+
+  test('every playlist song has its own explanation, from the artist it is by', () => {
+    const s = user(loved('rock1', 'rock2', 'jazz1', 'jazz2'));
+    const r = recommendPlaylist(s, fake, { random: seeded(5) })!;
+    if (r.rec.type !== 'pl') assert.fail('expected a playlist');
+    const rated = new Set(Object.keys(s.artistElo));
+    assert.deepEqual(Object.keys(r.rec.whys ?? {}).sort(), [...r.rec.ids].sort());
+    for (const id of r.rec.ids) {
+      const why = r.rec.whys![id];
+      assert.ok(why.seeds.length > 0, id);
+      for (const sd of why.seeds) assert.ok(rated.has(sd.id), `${id} explained by unrated ${sd.id}`);
+      // Two songs by one artist share that artist's explanation.
+      const twin = r.rec.ids.find((o) => o !== id && artistOf(o) === artistOf(id));
+      if (twin) assert.deepEqual(r.rec.whys![twin], why);
+    }
+  });
+
+  test('cold-start picks carry no explanation', () => {
+    const song = recommendSong(user(), fake, { random: seeded() })!;
+    const pl = recommendPlaylist(user(), fake, { random: seeded() })!;
+    assert.equal(song.rec.why, undefined);
+    assert.equal(pl.rec.why, undefined);
+    if (pl.rec.type === 'pl') assert.equal(pl.rec.whys, undefined);
   });
 });
 

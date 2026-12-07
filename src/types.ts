@@ -56,15 +56,38 @@ export type Modal =
   | { type: 'queue' }
   | { type: 'plname'; mode: 'create' | 'rename'; plId?: string };
 
-/** Why something was recommended: the rated artists and signals that ranked it highest (US5). */
+/** Seed info with origin tracking for transparent explanations. */
+export interface SeedInfo {
+  via: 'artist' | 'songs';
+  songCount?: number;
+}
+
+/** Why something was recommended: the rated artists, signals, and seed origins (US5). */
 export interface Why {
-  seeds: { id: string; name: string; signal: 'listeners' | 'audio' | 'genre' | 'text'; amount: number }[];
+  seeds: Array<{ id: string; name: string; signal: 'listeners' | 'audio' | 'genre' | 'text'; amount: number }>;
   sharedGenres: string[];
+  /** Total of all positive contributions (the candidate's raw score). */
+  total: number;
+  /** Prompt words this candidate matched. */
+  matched: string[];
+  /** For each seed: where it came from (direct artist rating vs. average over songs). */
+  seedsOrigin: Record<string, SeedInfo>;
 }
 
 export type Rec =
-  | { type: 'song'; id: string; reason: string; why?: Why }
-  | { type: 'pl'; name: string; note: string; ids: string[]; prompt: string; saved: boolean; why?: Why };
+  | { type: 'song'; id: string; reason: string; why?: Why; coldStart?: boolean }
+  | {
+      type: 'pl';
+      name: string;
+      note: string;
+      ids: string[];
+      prompt: string;
+      saved: boolean;
+      why?: Why;
+      /** Track id -> why that song was picked. */
+      whys?: Record<string, Why>;
+      coldStart?: boolean;
+    };
 
 export interface Duel {
   a: string;
