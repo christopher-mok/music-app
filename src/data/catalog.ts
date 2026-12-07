@@ -165,6 +165,39 @@ export async function loadArtistTracks(id: string): Promise<string[]> {
   return ARTIST_TRACKS[id];
 }
 
+export interface ArtistDetails {
+  info: {
+    type: string | null;
+    country: string | null;
+    beginYear: number | null;
+    endYear: number | null;
+    /** popl percentile. 0 to 1 */
+    popularity: number | null;
+    aliases: string[];
+  };
+  /** Ids of the closest artists. best first */
+  similar: string[];
+}
+
+const ARTIST_DETAILS: Record<string, ArtistDetails> = {};
+
+/** artist's facts & similar artists. unefined until fetched */
+export function detailsOf(id: string): ArtistDetails | undefined {
+  const cached = ARTIST_DETAILS[id];
+  if (cached) return cached;
+  if (id && !inflight.has(`ad:${id}`)) {
+    inflight.add(`ad:${id}`);
+    get<Bundle & ArtistDetails>(`/api/artists/${q(id)}/details`)
+      .then((b) => {
+        ARTIST_DETAILS[id] = { info: b.info, similar: b.similar };
+        ingest(b);
+      })
+      .catch((e) => console.error(e))
+      .finally(() => inflight.delete(`ad:${id}`));
+  }
+  return undefined;
+}
+
 export interface SearchResult {
   songs: string[];
   artists: string[];
