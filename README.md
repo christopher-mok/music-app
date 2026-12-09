@@ -15,6 +15,8 @@ Open http://localhost:5173. The API runs on port 8787 (change it with `API_PORT`
 
 `npm run build` type-checks `src/` and builds the front end; `server/` is not type-checked. `npm test` runs the server tests. To try the build, run `npm run server` and `npm run preview` in two terminals.
 
+`npm run test:ui` runs the browser tests in `e2e/` with Playwright: an axe scan of each page for WCAG 2.1 A/AA problems, keyboard navigation, focus rings, dialog focus, and the visualizer's flashing warning. They start their own servers on ports 8797 and 5183 with an in-memory user, so your saved ratings are untouched. The first time, run `npx playwright install chromium`, or skip the download and use a browser you already have with `PW_CHANNEL=msedge` or `PW_CHANNEL=chrome` (in PowerShell: `$env:PW_CHANNEL='msedge'; npm run test:ui`). These tests do not replace a manual screen reader pass.
+
 ## Code
 
 - `src/`: React app. State and actions are in `state/crate.ts`.

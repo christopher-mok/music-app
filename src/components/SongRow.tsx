@@ -38,8 +38,8 @@ export function SongRow({ id, list, rank, showScore, from, why }: Props) {
         className="row-main"
         onClick={() => playTrack(id, list, from)}
         aria-disabled={!playable}
-        aria-label={playable ? `Play ${track.title} by ${artist.name}` : `${track.title} by ${artist.name}, no preview available`}
       >
+        {playable && <span className="sr-only">Play </span>}
         {rank !== undefined && <span className={`row-rank${rank <= 3 ? ' is-top' : ''}`}>{rank}</span>}
         <Cover trackId={id} plays={playable} />
         <span className="row-text">
@@ -47,7 +47,10 @@ export function SongRow({ id, list, rank, showScore, from, why }: Props) {
           <span className="row-sub">{artist.name}</span>
         </span>
         {showScore && ranked ? (
-          <span className="row-score">{score(songElo[id])}</span>
+          <span className="row-score">
+            {score(songElo[id])}
+            <span className="sr-only"> (your score)</span>
+          </span>
         ) : (
           <span className="row-meta">{playable ? (track.dur ? fmt(track.dur) : '') : 'No preview'}</span>
         )}

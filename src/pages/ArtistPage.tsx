@@ -1,5 +1,6 @@
 import { ArtistRow } from '../components/ArtistRow';
 import { PlayAvatar } from '../components/Cover';
+import { RankScoreEditor } from '../components/RankScoreEditor';
 import { SongRow } from '../components/SongRow';
 import { type ArtistDetails, artistOf, detailsOf, tracksByArtist } from '../data/catalog';
 import { loadRatings } from '../data/userApi';
@@ -48,7 +49,8 @@ export function ArtistPage() {
           <h1 className="artist-name">{artist.name}</h1>
           <div className="actions is-center">
             {mine && (
-              <span className="score-circle is-accent" aria-label={`Your score ${mine}`}>
+              <span className="score-circle is-accent">
+                <span className="sr-only">Your score </span>
                 {mine}
               </span>
             )}
@@ -64,7 +66,7 @@ export function ArtistPage() {
         {details && <p className="muted">{facts(details.info)}</p>}
       </div>
 
-      <section>
+      <section className="stack-16">
         <h2 className="list-heading">Scores</h2>
         <div className="grid score-grid">
           <ScoreCard
@@ -83,6 +85,7 @@ export function ArtistPage() {
             note={others?.everyone ? `Across ${plural(others.everyone.n, 'listener')}` : 'No one has ranked them yet'}
           />
         </div>
+        <RankScoreEditor kind="artists" id={artistId} />
       </section>
 
       <section className="list">

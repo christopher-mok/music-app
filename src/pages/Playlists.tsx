@@ -16,7 +16,7 @@ export function PlaylistCard({ playlist: p, detail = false }: { playlist: Playli
         {p.name}
         <PlayButton label={`Play ${p.name}`} onPlay={() => playAll(p.ids, p.id)} />
       </span>
-      <button className="playlist-meta" aria-label={`Open ${p.name}, ${plural(p.ids.length, 'song')}`}>
+      <button className="playlist-meta" aria-label={`Open ${p.name}: ${detail ? `${p.desc} ` : ''}${plural(p.ids.length, 'song')}`}>
         {detail && <span className="row-sub">{p.desc}</span>}
         <span className="playlist-count">{plural(p.ids.length, 'song')}</span>
       </button>

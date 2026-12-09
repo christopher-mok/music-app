@@ -12,7 +12,7 @@ import {
 } from '../data/catalog';
 import { loadArt } from '../data/art';
 import { loadSaved, loadTaste, logPlay, onSaveError, saveMatchup, savePlaylists, saveRatings, saveTuning, undoMatchup } from '../data/userApi';
-import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
+import { type Bucket, type Placement, applyResult, eloForScore, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { rand } from '../lib/util';
 import { DEFAULT_TUNING, type Duel, type Elo, type Kind, type Modal, type Playlist, type Rec, type Screen, type Taste, type Tuning } from '../types';
@@ -93,6 +93,11 @@ export interface State {
   genre: string;
   prompt: string;
   recs: Rec[];
+  /** Home's "Picked for you" song, from the recommender. Kept until the user asks for another. */
+  homePick: Extract<Rec, { type: 'song' }> | null;
+  homePickBusy: boolean;
+  /** True when the last attempt failed, so Home falls back to a local pick instead of retrying. */
+  homePickFailed: boolean;
   /** Saved recommender settings. While a slider is being dragged, `tuning` is the draft. */
   tuning: Tuning;
   /** What the ratings and settings say (null until loaded). */
@@ -140,6 +145,9 @@ const initial: State = {
   genre: 'Any',
   prompt: '',
   recs: [],
+  homePick: null,
+  homePickBusy: false,
+  homePickFailed: false,
   tuning: DEFAULT_TUNING,
   taste: null,
   playlists: [],
@@ -661,6 +669,20 @@ export function skipDuel() {
   else set({ duel: pickPair(s[eloKey(m.kind)], s.duel ? rand([s.duel.a, s.duel.b]) : null) });
 }
 
+/**
+ * Set an item's ranking score (the 0-10 number from matchups) by hand. It is
+ * stored as the Elo that shows that score, possibly in another bucket, so
+ * it is saved like any rating and later matchups keep adjusting it.
+ */
+export function setRankScore(kind: Kind, id: string, value: number) {
+  if (!Number.isFinite(value)) return;
+  const key = eloKey(kind);
+  const elo = get()[key];
+  const next = eloForScore(value);
+  if (elo[id] === next) return;
+  set({ [key]: { ...elo, [id]: next }, hl: { kind, id }, undo: null } as Partial<State>);
+}
+
 /* -------------------------------------------------------------------- popups */
 
 export const openSongMenu = (id: string) => set({ modal: { type: 'song', id } });
@@ -731,6 +753,23 @@ export async function runRec() {
     flash('Could not reach the Crate API server.');
   } finally {
     set({ recBusy: false });
+  }
+}
+
+/** Load a new "Picked for you" song for Home, skipping the current one. */
+export async function loadHomePick() {
+  const s = get();
+  if (s.homePickBusy) return;
+  set({ homePickBusy: true });
+  try {
+    const exclude = s.homePick ? [s.homePick.id] : [];
+    const rec = await loadRecommendation('song', 'Any', '', exclude);
+    set({ homePick: rec?.type === 'song' ? rec : null, homePickFailed: !rec });
+  } catch (e) {
+    console.error(e);
+    set({ homePickFailed: true });
+  } finally {
+    set({ homePickBusy: false });
   }
 }
 
