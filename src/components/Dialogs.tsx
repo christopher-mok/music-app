@@ -31,8 +31,15 @@ import { SongRow } from './SongRow';
 /** Blurred backdrop + centred panel. Closes on backdrop click, the X, or Escape. */
 function Shell({ eyebrow, title, banner, children }: { eyebrow: string; title: string; banner?: ReactNode; children: ReactNode }) {
   const close = useRef<HTMLButtonElement>(null);
+  // Focus the X, then hand focus back to the opener on close. When one dialog
+  // replaces another, the next one's effect runs after this cleanup and keeps
+  // the same opener.
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
     close.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
 
   return (

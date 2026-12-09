@@ -99,7 +99,7 @@ export function Home() {
               <div key={id} className="artist-card">
                 <div className="artist-card-main" onClick={() => openArtist(id)}>
                   <Avatar artistId={id} size={64} />
-                  <button className="row-text" aria-label={`Open ${artistOf(id).name}`}>
+                  <button className="row-text">
                     <span className="row-title">{artistOf(id).name}</span>
                     <span className="row-sub">{artistOf(id).genre || ' '}</span>
                   </button>

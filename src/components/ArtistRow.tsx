@@ -24,7 +24,7 @@ export function ArtistRow({ id, rank, action = true }: Props) {
       <div className="row-main is-link" onClick={() => openArtist(id)}>
         {rank !== undefined && <span className={`row-rank${rank <= 3 ? ' is-top' : ''}`}>{rank}</span>}
         <PlayAvatar artistId={id} />
-        <button className="row-text" aria-label={`Open ${artist.name}`}>
+        <button className="row-text">
           <span className="row-title">{artist.name}</span>
           <span className="row-sub">{artist.genre}</span>
         </button>
