@@ -16,6 +16,7 @@ import {
   previewTop,
   rank,
   recommendArtists,
+  recommendFeed,
   recommendPlaylist,
   recommendRoutes,
   recommendSong,
@@ -348,6 +349,70 @@ describe('recommendArtists', () => {
   });
 });
 
+describe('recommendFeed', () => {
+  /** Page through the whole feed, as the client does, until it says it is done. */
+  function drain(state: UserState, n = 2) {
+    const random = seeded(3);
+    const pages: string[][] = [];
+    const all: string[] = [];
+    const cold: boolean[] = [];
+    for (let i = 0; i < 100; i++) {
+      const page = recommendFeed(state, fake, { exclude: all, n, random });
+      if (page.done) return { pages, all, cold };
+      assert.ok(page.items.length > 0, 'a page that is not done has songs');
+      pages.push(page.items.map((r) => r.id));
+      all.push(...page.items.map((r) => r.id));
+      cold.push(...page.items.map((r) => !!r.coldStart));
+    }
+    assert.fail('the feed never ended');
+  }
+
+  test('a page has one song per artist, each with a reason', () => {
+    const page = recommendFeed(user(loved('rock1', 'rock2', 'rock3')), fake, { random: seeded() });
+    assert.equal(page.done, false);
+    const artists = page.items.map((r) => artistOf(r.id));
+    assert.equal(new Set(artists).size, artists.length);
+    assert.ok(page.items.every((r) => r.reason && r.why && !r.coldStart));
+  });
+
+  test('never repeats a song or returns a rated one, and ends once everything is used', () => {
+    const state = user(loved('rock1', 'rock2', 'rock3'), { 'rock4-1': 1500 });
+    const { all } = drain(state);
+    assert.equal(new Set(all).size, all.length);
+    assert.ok(!all.includes('rock4-1'));
+    assert.ok(all.every((id) => !['rock1', 'rock2', 'rock3'].includes(artistOf(id))));
+  });
+
+  test('personal picks come first, then popular songs marked as such', () => {
+    const { all, cold } = drain(user(loved('rock1', 'rock2', 'rock3')));
+    const firstCold = cold.indexOf(true);
+    assert.ok(firstCold > 0, 'starts personal');
+    assert.ok(cold.slice(firstCold).every(Boolean), 'stays popular once it gets there');
+    // Every personal candidate's songs are used before the popular fallback starts.
+    const personal = new Set(all.slice(0, firstCold).map(artistOf));
+    assert.deepEqual([...personal].sort(), ['jazz1', 'rock4', 'rock5']);
+  });
+
+  test('a cold start feed is popular songs that say so', () => {
+    const page = recommendFeed(user(), fake, { random: seeded() });
+    assert.equal(page.items.length, 8);
+    assert.ok(page.items.every((r) => r.coldStart && /haven't rated enough/.test(r.reason)));
+  });
+
+  test('artists already in the feed are drawn less often', () => {
+    // rock4 is the top match; with three of its songs already in the feed it should lead far less often.
+    const state = user(loved('rock1', 'rock2', 'rock3'));
+    let fresh = 0;
+    let seen = 0;
+    const random = seeded(7);
+    for (let i = 0; i < 300; i++) {
+      if (artistOf(recommendFeed(state, fake, { n: 1, random }).items[0].id) === 'rock4') fresh++;
+      if (artistOf(recommendFeed({ ...state, songElo: {} }, fake, { n: 1, random, exclude: ['rock4-1', 'rock4-2'] }).items[0].id) === 'rock4') seen++;
+    }
+    assert.ok(seen < fresh, `rock4 led ${seen} times after being seen, ${fresh} times before`);
+  });
+});
+
 describe('recommendPlaylist', () => {
   test(`at most ${PLAYLIST_LENGTH} songs, two per artist, no repeats, nothing rated`, () => {
     const state = user(loved('rock1', 'rock2', 'jazz1', 'jazz2'), { 'rock4-1': LOVED });
@@ -503,6 +568,20 @@ describe('GET /api/recommendations', () => {
     assert.equal(res.status, 200);
     const body = (await res.json()) as { coldStart: boolean; top: { id: string }[] };
     assert.equal(body.top[0].id, 'rock4');
+  });
+
+  test('feed sends a page and its tracks along', async () => {
+    store.replaceRatings('local', 'artists', loved('rock1', 'rock2', 'rock3'));
+    const res = await fetch(`${base}/feed?genre=Any&n=2&exclude=rock4-1,rock4-2`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { done: boolean; items: { id: string }[]; tracks: { id: string }[] };
+    assert.equal(body.done, false);
+    assert.equal(body.items.length, 2);
+    assert.ok(body.items.every((r) => !['rock4-1', 'rock4-2'].includes(r.id)));
+    assert.deepEqual(
+      body.tracks.map((t) => t.id),
+      body.items.map((r) => r.id),
+    );
   });
 
   test('artists sends the picks and their tracks along', async () => {

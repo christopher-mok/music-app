@@ -166,6 +166,12 @@ const PROMPT_BOOST = 0.5;
 const SONG_POOL = 10;
 /** Playlists are drawn from this many top candidates. */
 const PLAYLIST_POOL = 20;
+/** Candidates a feed page draws from. */
+const FEED_POOL = 30;
+/** Songs in one feed page. */
+export const FEED_PAGE = 8;
+/** How many popular songs a cold-start feed page looks through. */
+const FEED_POPULAR = 200;
 export const PLAYLIST_LENGTH = 8;
 const PER_ARTIST = 2;
 /** Seeds shown one by one in a breakdown; the rest are folded into "others". */
@@ -431,6 +437,56 @@ export function previewTop(state: UserState, src: SimSource, tuning: Tuning, n =
   };
 }
 
+type SongRec = Extract<Rec, { type: 'song' }>;
+
+/** A feed page: songs, and whether the feed has run out. */
+export interface FeedPage {
+  items: SongRec[];
+  /** True when nothing is left that is not already in the feed. */
+  done: boolean;
+}
+
+/**
+ * The next page of the endless song feed. `exclude` is every song already in
+ * the feed. Each page has one song per artist, drawn by score from the top
+ * candidates; an artist's chance is divided by 1 + the number of its songs
+ * already in the feed, so the feed keeps moving instead of circling the top
+ * match. When no candidate is left (cold start, a narrow genre, or the feed
+ * has used them up) it carries on with popular songs, marked `coldStart`.
+ */
+export function recommendFeed(state: UserState, src: SimSource, opts: Options & { n?: number } = {}): FeedPage {
+  const n = opts.n ?? FEED_PAGE;
+  const { few, skip, cands, genre, random, seedSrc, tuning } = setup(state, src, opts);
+
+  if (!cands.length) {
+    const reason = coldReason(genre, few);
+    // Leave out rated artists, as the personal picks do, so a disliked artist never turns up.
+    const rated = new Set(allSeedsOf(state, src).keys());
+    const ids = src.popularTracks(genre, FEED_POPULAR).filter((id) => !skip.has(id) && !rated.has(src.artistOfTrack(id) ?? ''));
+    const picked: string[] = [];
+    while (picked.length < n && ids.length) picked.push(ids.splice(Math.floor(random() * ids.length), 1)[0]);
+    return { items: picked.map((id) => ({ type: 'song', id, reason, coldStart: true })), done: !picked.length };
+  }
+
+  const seen = new Map<string, number>();
+  for (const id of opts.exclude ?? []) {
+    const a = src.artistOfTrack(id);
+    if (a) seen.set(a, (seen.get(a) ?? 0) + 1);
+  }
+  const pool = cands.slice(0, FEED_POOL);
+  const weights = pool.map((c) => c.score / (1 + (seen.get(c.mbid) ?? 0)));
+  const items: SongRec[] = [];
+  while (items.length < n && pool.length) {
+    const i = weightedIndex(weights, random);
+    const [c] = pool.splice(i, 1);
+    weights.splice(i, 1);
+    const tracks = freshTracks(c, src, skip);
+    const why = whyOfWithSeedSrc(c, src, seedSrc, tuning);
+    items.push({ type: 'song', id: tracks[Math.floor(random() * tracks.length)], reason: reasonOf(c, why, src), why });
+  }
+  return { items, done: false };
+}
+
 /** A recommended artist, as Home's discover grid shows it. */
 export interface ArtistPick {
   id: string;
@@ -554,6 +610,10 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
  * Responds with { coldStart, top }: the top 5 artists under those draft
  * settings, for the live preview while the user tunes.
  *
+ * GET /feed ?genre=&prompt=&exclude=&n=
+ * Responds with { items, done, artists, tracks }: the next page of the song
+ * feed (default 8 songs, at most 20). `exclude` takes up to 500 ids.
+ *
  * GET /artists ?n=
  * Responds with { coldStart, picks, artists, tracks }: the top n (default 8,
  * at most 24) recommended artists for Home, with their songs' catalogue data.
@@ -569,6 +629,20 @@ export function recommendRoutes(store: UserStore, src: SimSource, bundle: (track
       const tuning = tuningFromQuery(req.query as Record<string, unknown>);
       if (typeof tuning === 'string') return res.status(400).json({ error: tuning });
       res.json(previewTop(store.getState(currentUser(req)), src, tuning));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'internal error' });
+    }
+  });
+  router.get('/feed', (req: Request, res: Response) => {
+    try {
+      const genre = typeof req.query.genre === 'string' && req.query.genre !== 'Any' ? req.query.genre.toLowerCase() : null;
+      const prompt = typeof req.query.prompt === 'string' ? req.query.prompt.slice(0, 200) : '';
+      const exclude = typeof req.query.exclude === 'string' ? req.query.exclude.split(',').filter(Boolean).slice(-500) : [];
+      const raw = Number.parseInt(String(req.query.n ?? ''), 10);
+      const n = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 20) : FEED_PAGE;
+      const page = recommendFeed(store.getState(currentUser(req)), src, { genre, prompt, exclude, n });
+      res.json({ ...bundle(page.items.map((r) => r.id)), ...page });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'internal error' });

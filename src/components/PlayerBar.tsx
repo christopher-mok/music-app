@@ -2,6 +2,8 @@ import { artistOf, trackOf } from '../data/catalog';
 import { score } from '../lib/elo';
 import { fmt } from '../lib/util';
 import {
+  FEED,
+  go,
   next,
   openArtist,
   openPlaylist,
@@ -70,6 +72,13 @@ export function PlayerBar() {
                     {' · '}
                     <button className="text-link" onClick={() => openPlaylist(from.id)}>
                       {from.name}
+                    </button>
+                  </>
+                ) : playFrom === FEED ? (
+                  <>
+                    {' · '}
+                    <button className="text-link" onClick={() => go('recs')}>
+                      Your feed
                     </button>
                   </>
                 ) : (

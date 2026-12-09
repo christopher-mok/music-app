@@ -219,6 +219,15 @@ export async function loadRecommendation(mode: 'song' | 'playlist', genre: strin
   return b.rec && { ...b.rec, coldStart: b.coldStart };
 }
 
+/** The next page of the endless song feed. `exclude` is every song already in it. */
+export async function loadFeedPage(genre: string, prompt: string, exclude: string[]) {
+  const b = await get<Bundle & { items: Extract<Rec, { type: 'song' }>[]; done: boolean }>(
+    `/api/recommendations/feed?genre=${q(genre)}&prompt=${q(prompt)}&exclude=${q(exclude.slice(-500).join(','))}`,
+  );
+  ingest(b);
+  return { items: b.items, done: b.done };
+}
+
 /** A recommended artist for Home (server/recommend.ts `recommendArtists`). */
 export interface ArtistPick {
   id: string;

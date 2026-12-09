@@ -50,6 +50,8 @@ Recommendations come from your ratings (`server/recommend.ts`):
 
 With fewer than 3 liked artists, or nothing close in the chosen genre, you get a popular pick and the reason says so.
 
+The song feed on the Recommendations page (`/api/recommendations/feed`) never runs out by itself. Each page is 8 songs, one per artist, drawn by score from the top 30 artists, skipping every song already in the feed. An artist's chance is divided by 1 + the number of its songs already in the feed, so the feed keeps moving instead of circling your top match. More load as you scroll near the end, or as playback nears the end when you play from the feed. When the personal picks run out, it carries on with popular songs by artists you haven't rated, and says so.
+
 Home uses the same recommender. "Picked for you" is one song from step 4 and keeps it until you ask for another. "Artists you might like" (`/api/recommendations/artists`) is the top 8 artists by score, with no random draw, each naming the one or two rated artists that added the most to its score. It reloads on every visit to Home and after you rank something. With fewer than 3 liked artists it shows popular artists instead.
 
 ## Tuning and taste
@@ -77,7 +79,7 @@ Use the arrow keys to change preset, `H` to hold, `B` to browse, `F` for fullscr
 
 ## Accounts
 
-- Accounts are optional. With the Firebase values from `.env.example` in `.env`, people sign in with Google and each has their own data, follows and feed (`server/auth.ts`, `server/social.ts`). Without `.env`, everyone shares one local user. A new user starts with nothing ranked.
+- Accounts are optional. With `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN` and `VITE_FIREBASE_PROJECT_ID` in `.env` (from the Firebase console: Project settings > General > Your apps > Web app), people sign in with Google and each has their own data, follows and feed (`server/auth.ts`, `server/social.ts`). Without `.env`, everyone shares one local user. A new user starts with nothing ranked.
 - The profile's "Rank on Crate" orders people by how many songs and artists they have ranked.
 
 ## Changing the data

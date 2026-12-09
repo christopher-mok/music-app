@@ -6,6 +6,7 @@ import {
   isPlayable,
   loadArtistTracks,
   loadArtistPicks,
+  loadFeedPage,
   loadGenres,
   loadRecommendation,
   loadSeed,
@@ -27,6 +28,12 @@ import { createStore, useStore } from './store';
  */
 
 type EloKey = 'songElo' | 'artistElo';
+type SongRec = Extract<Rec, { type: 'song' }>;
+
+/** `playFrom` while playing through the song feed. */
+export const FEED = 'feed';
+/** Load the next page when playback gets this close to the end of the feed. */
+const FEED_AHEAD = 3;
 
 interface UndoSnapshot {
   key: EloKey;
@@ -95,6 +102,15 @@ export interface State {
   genre: string;
   prompt: string;
   recs: Rec[];
+  /** The endless song feed on the Recommendations page, oldest first. */
+  feed: SongRec[];
+  /** The genre and prompt the feed was started with; later pages keep using them. */
+  feedQuery: { genre: string; prompt: string };
+  feedBusy: boolean;
+  /** The server has nothing left that is not already in the feed. */
+  feedDone: boolean;
+  /** The last page failed to load. */
+  feedError: boolean;
   /** Home's "Picked for you" song, from the recommender. Kept until the user asks for another. */
   homePick: Extract<Rec, { type: 'song' }> | null;
   homePickBusy: boolean;
@@ -149,6 +165,11 @@ const initial: State = {
   genre: 'Any',
   prompt: '',
   recs: [],
+  feed: [],
+  feedQuery: { genre: 'Any', prompt: '' },
+  feedBusy: false,
+  feedDone: false,
+  feedError: false,
   homePick: null,
   homePickBusy: false,
   homePickFailed: false,
@@ -755,18 +776,16 @@ export const setRecMode = (recMode: State['recMode']) => set({ recMode });
 export const setGenre = (genre: string) => set({ genre });
 export const setPrompt = (prompt: string) => set({ prompt });
 
+/** Generate a playlist (the song mode is the feed, below). */
 export async function runRec() {
   const s = get();
   if (s.recBusy) return;
   set({ recBusy: true });
   try {
-    const last = s.recs[0];
-    const songMode = s.recMode === 'song';
-    const exclude = last && last.type === 'song' ? [last.id] : [];
     await savesSettled();
-    const entry = await loadRecommendation(songMode ? 'song' : 'playlist', songMode ? s.genre : 'Any', s.prompt, exclude);
+    const entry = await loadRecommendation('playlist', 'Any', s.prompt, []);
     if (entry) set({ recs: [entry, ...get().recs].slice(0, 6) });
-    else flash('Nothing playable came back for that genre.');
+    else flash('Nothing playable came back.');
   } catch (e) {
     console.error(e);
     flash('Could not reach the Crate API server.');
@@ -774,6 +793,64 @@ export async function runRec() {
     set({ recBusy: false });
   }
 }
+
+/* --------------------------------------------------------------- song feed */
+
+/** Bumped on every restart, so a page still loading for the old feed is dropped. */
+let feedGen = 0;
+
+/** Start the feed over with the current genre and prompt. */
+export function startFeed() {
+  feedGen++;
+  const { genre, prompt } = get();
+  set({ feed: [], feedQuery: { genre, prompt }, feedBusy: false, feedDone: false, feedError: false });
+  void loadMoreFeed();
+}
+
+/**
+ * Add the next page to the feed. While the feed is what's playing, the queue
+ * follows it, keeping the current song at the front if a restart dropped it.
+ */
+export async function loadMoreFeed() {
+  const s = get();
+  if (s.feedBusy || s.feedDone) return;
+  const gen = feedGen;
+  set({ feedBusy: true, feedError: false });
+  try {
+    await savesSettled();
+    const page = await loadFeedPage(s.feedQuery.genre, s.feedQuery.prompt, s.feed.map((r) => r.id));
+    if (gen !== feedGen) return;
+    const feed = [...get().feed, ...page.items];
+    set({ feed, feedDone: page.done });
+    const now = get();
+    if (now.playFrom === FEED) {
+      const ids = feed.map((r) => r.id);
+      set({ queue: ids.includes(now.cur) ? ids : [now.cur, ...ids] });
+    }
+  } catch (e) {
+    console.error(e);
+    if (gen === feedGen) set({ feedError: true });
+  } finally {
+    if (gen === feedGen) set({ feedBusy: false });
+  }
+}
+
+/** Play a song from the feed, with the rest of the feed as the queue. */
+export function playFromFeed(id: string) {
+  playTrack(
+    id,
+    get().feed.map((r) => r.id),
+    FEED,
+  );
+}
+
+// Keep the music going: load more when playback nears the end of the feed.
+store.subscribe(() => {
+  const s = get();
+  if (s.playFrom !== FEED || s.feedBusy || s.feedDone || s.feedError) return;
+  const i = s.feed.findIndex((r) => r.id === s.cur);
+  if (i >= 0 && i >= s.feed.length - FEED_AHEAD) void loadMoreFeed();
+});
 
 /** Load a new "Picked for you" song for Home, skipping the current one. */
 export async function loadHomePick() {
