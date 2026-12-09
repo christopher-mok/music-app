@@ -9,12 +9,12 @@ export const NAV: Array<{ screen: Screen; label: string; short: string; icon: 'h
   { screen: 'playlists', label: 'Playlists', short: 'Playlists', icon: 'playlist' },
 ];
 
-/** The Playlists item stays highlighted while a single playlist is open. */
+/** for phone tab bar, which lists no playlists. Playlists stays highlighted while one is open. */
 export const isActive = (item: Screen, current: Screen) =>
   item === current || (item === 'playlists' && current === 'playlist');
 
 export function Sidebar() {
-  const { screen, playlists } = useCrate();
+  const { screen, openPl, playlists } = useCrate();
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand">
@@ -25,8 +25,8 @@ export function Sidebar() {
       {NAV.map((item) => (
         <button
           key={item.screen}
-          className={`nav-item${isActive(item.screen, screen) ? ' is-active' : ''}`}
-          aria-current={isActive(item.screen, screen) ? 'page' : undefined}
+          className={`nav-item${item.screen === screen ? ' is-active' : ''}`}
+          aria-current={item.screen === screen ? 'page' : undefined}
           onClick={() => go(item.screen)}
         >
           <Icon name={item.icon} />
@@ -36,11 +36,19 @@ export function Sidebar() {
 
       <div className="sidebar-group">
         <div className="eyebrow sidebar-heading">Your playlists</div>
-        {playlists.map((p) => (
-          <button key={p.id} className="nav-sub" onClick={() => openPlaylist(p.id)}>
-            {p.name}
-          </button>
-        ))}
+        {playlists.map((p) => {
+          const open = screen === 'playlist' && openPl === p.id;
+          return (
+            <button
+              key={p.id}
+              className={`nav-sub${open ? ' is-active' : ''}`}
+              aria-current={open ? 'page' : undefined}
+              onClick={() => openPlaylist(p.id)}
+            >
+              {p.name}
+            </button>
+          );
+        })}
         <button className="nav-sub is-accent" onClick={openNewPlaylist}>
           New playlist
         </button>

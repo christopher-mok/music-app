@@ -12,6 +12,7 @@ import { Ratings } from './pages/Ratings';
 import { Recommendations } from './pages/Recommendations';
 import { useCrate } from './state/crate';
 import type { Screen } from './types';
+import { useShortcuts } from './lib/shortcuts';
 
 const PAGES: Record<Screen, () => JSX.Element> = {
   home: Home,
@@ -29,10 +30,11 @@ const DRILL_IN: Screen[] = ['playlist', 'artist', 'profile'];
 export default function App() {
   const { screen, openPl, artistId, searching, visualizer } = useCrate();
   const scroller = useRef<HTMLDivElement>(null);
+  useShortcuts();
   const Page = PAGES[screen];
   // A new key replays the slide when moving between two playlists or two artists.
   const pageKey = `${screen}:${screen === 'playlist' ? openPl : screen === 'artist' ? artistId : ''}`;
-
+  
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
   }, [pageKey]);

@@ -532,6 +532,17 @@ export function setVolume(vol: number) {
   set({ vol });
   source.setVolume(vol);
 }
+/** change volume by `delta`. kept btwn 0 and 1 */
+export function nudgeVolume(delta: number) {
+  setVolume(Math.min(1, Math.max(0, Math.round((get().vol + delta) * 100) / 100)));
+}
+/** volume to return to when unmute */
+let unmuted = initial.vol;
+export function toggleMute() {
+  const { vol } = get();
+  if (vol > 0) unmuted = vol;
+  setVolume(vol > 0 ? 0 : unmuted);
+}
 export const toggleShuffle = () => set({ shuffle: !get().shuffle });
 export const toggleRepeat = () => set({ repeat: !get().repeat });
 export const audioTap = () => source.tap();

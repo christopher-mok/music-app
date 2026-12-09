@@ -531,7 +531,8 @@ input[type='range'] {
   background: var(--surface-2);
 }
 
-.nav-item.is-active {
+.nav-item.is-active,
+.nav-sub.is-active {
   background: var(--surface-2);
   color: var(--accent);
 }
