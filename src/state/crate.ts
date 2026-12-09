@@ -1,9 +1,11 @@
 import {
+  type ArtistPick,
   PLAYLIST_COLORS,
   artistOf,
   catalogStore,
   isPlayable,
   loadArtistTracks,
+  loadArtistPicks,
   loadGenres,
   loadRecommendation,
   loadSeed,
@@ -11,7 +13,7 @@ import {
   trackOf,
 } from '../data/catalog';
 import { loadArt } from '../data/art';
-import { loadSaved, loadTaste, logPlay, onSaveError, saveMatchup, savePlaylists, saveRatings, saveTuning, undoMatchup } from '../data/userApi';
+import { flushSaves, loadSaved, loadTaste, logPlay, onSaveError, saveMatchup, savePlaylists, saveRatings, saveTuning, undoMatchup } from '../data/userApi';
 import { type Bucket, type Placement, applyResult, eloForScore, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { rand } from '../lib/util';
@@ -98,6 +100,8 @@ export interface State {
   homePickBusy: boolean;
   /** True when the last attempt failed, so Home falls back to a local pick instead of retrying. */
   homePickFailed: boolean;
+  /** Home's "Artists you might like", from the recommender: undefined until the first answer, null if it failed. */
+  homeArtists: ArtistPick[] | null | undefined;
   /** Saved recommender settings. While a slider is being dragged, `tuning` is the draft. */
   tuning: Tuning;
   /** What the ratings and settings say (null until loaded). */
@@ -148,6 +152,7 @@ const initial: State = {
   homePick: null,
   homePickBusy: false,
   homePickFailed: false,
+  homeArtists: undefined,
   tuning: DEFAULT_TUNING,
   taste: null,
   playlists: [],
@@ -221,6 +226,18 @@ const SAVED = ['songElo', 'artistElo', 'playlists'] as const;
 type SavedKey = (typeof SAVED)[number];
 const SAVE_DELAY = 400;
 let autosaving = false;
+/** Sends the changes still waiting out SAVE_DELAY (set up by `autosave`). */
+let flushPending = () => {};
+
+/**
+ * Resolves once the server has every change made so far. Call it before
+ * asking the server for something that depends on the ratings, such as
+ * recommendations, or it may answer from older ones.
+ */
+async function savesSettled() {
+  flushPending();
+  await flushSaves();
+}
 
 function saveField(key: SavedKey, s: State) {
   if (key === 'playlists') savePlaylists(s.playlists);
@@ -257,6 +274,7 @@ function autosave() {
     }
     last = s;
   });
+  flushPending = flush;
   // Don't lose the last few changes when the tab closes.
   window.addEventListener('pagehide', flush);
 }
@@ -745,6 +763,7 @@ export async function runRec() {
     const last = s.recs[0];
     const songMode = s.recMode === 'song';
     const exclude = last && last.type === 'song' ? [last.id] : [];
+    await savesSettled();
     const entry = await loadRecommendation(songMode ? 'song' : 'playlist', songMode ? s.genre : 'Any', s.prompt, exclude);
     if (entry) set({ recs: [entry, ...get().recs].slice(0, 6) });
     else flash('Nothing playable came back for that genre.');
@@ -763,6 +782,7 @@ export async function loadHomePick() {
   set({ homePickBusy: true });
   try {
     const exclude = s.homePick ? [s.homePick.id] : [];
+    await savesSettled();
     const rec = await loadRecommendation('song', 'Any', '', exclude);
     set({ homePick: rec?.type === 'song' ? rec : null, homePickFailed: !rec });
   } catch (e) {
@@ -770,6 +790,24 @@ export async function loadHomePick() {
     set({ homePickFailed: true });
   } finally {
     set({ homePickBusy: false });
+  }
+}
+
+let homeArtistsRequest = 0;
+/**
+ * Reload Home's recommended artists. The old list stays on screen until the
+ * new one arrives, and later calls win over earlier ones still in flight.
+ * An empty list means a cold start: Home shows popular artists instead.
+ */
+export async function loadHomeArtists() {
+  const n = ++homeArtistsRequest;
+  try {
+    await savesSettled();
+    const { picks } = await loadArtistPicks(8);
+    if (n === homeArtistsRequest) set({ homeArtists: picks });
+  } catch (e) {
+    console.error(e);
+    if (n === homeArtistsRequest) set({ homeArtists: null });
   }
 }
 

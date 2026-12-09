@@ -219,6 +219,22 @@ export async function loadRecommendation(mode: 'song' | 'playlist', genre: strin
   return b.rec && { ...b.rec, coldStart: b.coldStart };
 }
 
+/** A recommended artist for Home (server/recommend.ts `recommendArtists`). */
+export interface ArtistPick {
+  id: string;
+  /** Rated artists that pulled it in most, biggest first. */
+  because: string[];
+  /** A few playable songs by it that the user has not rated. */
+  tracks: string[];
+}
+
+/** The top recommended artists. `picks` is empty on a cold start. */
+export async function loadArtistPicks(n: number): Promise<{ coldStart: boolean; picks: ArtistPick[] }> {
+  const b = await get<Bundle & { coldStart: boolean; picks: ArtistPick[] }>(`/api/recommendations/artists?n=${n}`);
+  ingest(b);
+  return { coldStart: b.coldStart, picks: b.picks };
+}
+
 /** The most common genres in the catalogue (lower-case). */
 export const loadGenres = () => get<string[]>('/api/genres?limit=16');
 

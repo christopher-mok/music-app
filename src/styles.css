@@ -827,6 +827,13 @@ input[type='range'] {
   cursor: pointer;
 }
 
+/* A reason line ("Because you like …") wraps instead of running past the card. */
+.artist-card-note {
+  white-space: normal;
+  text-align: left;
+  margin-top: 4px;
+}
+
 .play-badge svg {
   width: 58%;
   height: 58%;

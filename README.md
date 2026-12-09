@@ -50,6 +50,8 @@ Recommendations come from your ratings (`server/recommend.ts`):
 
 With fewer than 3 liked artists, or nothing close in the chosen genre, you get a popular pick and the reason says so.
 
+Home uses the same recommender. "Picked for you" is one song from step 4 and keeps it until you ask for another. "Artists you might like" (`/api/recommendations/artists`) is the top 8 artists by score, with no random draw, each naming the one or two rated artists that added the most to its score. It reloads on every visit to Home and after you rank something. With fewer than 3 liked artists it shows popular artists instead.
+
 ## Tuning and taste
 
 The "Tune your recommendations" panel on the Recommendations page changes how the recommender works:

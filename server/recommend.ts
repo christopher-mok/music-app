@@ -431,6 +431,40 @@ export function previewTop(state: UserState, src: SimSource, tuning: Tuning, n =
   };
 }
 
+/** A recommended artist, as Home's discover grid shows it. */
+export interface ArtistPick {
+  id: string;
+  /** Names of the rated artists that pulled it in most, biggest first (at most two). */
+  because: string[];
+  /** A few of its playable songs the user has not rated, so it can be played straight away. */
+  tracks: string[];
+}
+
+const ARTIST_PICK_TRACKS = 3;
+
+/**
+ * The top recommended artists under the user's saved settings, best first,
+ * with no random draw so the grid stays put between visits. Artists the user
+ * rated are left out. Empty on a cold start.
+ */
+export function recommendArtists(state: UserState, src: SimSource, n = 8): { coldStart: boolean; picks: ArtistPick[] } {
+  const { few, skip, cands } = setup(state, src, {});
+  const picks = cands
+    .filter((c) => !(c.mbid in state.artistElo))
+    .slice(0, n)
+    .map((c) => {
+      const bySeed = new Map<string, number>();
+      for (const x of c.contributions) bySeed.set(x.seed, (bySeed.get(x.seed) ?? 0) + x.amount);
+      const because = [...bySeed]
+        .filter(([, v]) => v > 0)
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 2)
+        .map(([id]) => name(src, id));
+      return { id: c.mbid, because, tracks: freshTracks(c, src, skip).slice(0, ARTIST_PICK_TRACKS) };
+    });
+  return { coldStart: few, picks };
+}
+
 /** One song from a weighted draw among the top candidates. Null if nothing is playable. */
 export function recommendSong(state: UserState, src: SimSource, opts: Options = {}): Result | null {
   const { few, skip, cands, genre, random, seedSrc, tuning } = setup(state, src, opts);
@@ -520,6 +554,10 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
  * Responds with { coldStart, top }: the top 5 artists under those draft
  * settings, for the live preview while the user tunes.
  *
+ * GET /artists ?n=
+ * Responds with { coldStart, picks, artists, tracks }: the top n (default 8,
+ * at most 24) recommended artists for Home, with their songs' catalogue data.
+ *
  * GET / ?mode=song|playlist&genre=&prompt=&exclude=
  * Responds with { rec, coldStart, artists, tracks }: the tracks and artists
  * the rec refers to come along, as in the other catalogue routes.
@@ -531,6 +569,17 @@ export function recommendRoutes(store: UserStore, src: SimSource, bundle: (track
       const tuning = tuningFromQuery(req.query as Record<string, unknown>);
       if (typeof tuning === 'string') return res.status(400).json({ error: tuning });
       res.json(previewTop(store.getState(currentUser(req)), src, tuning));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'internal error' });
+    }
+  });
+  router.get('/artists', (req: Request, res: Response) => {
+    try {
+      const raw = Number.parseInt(String(req.query.n ?? ''), 10);
+      const n = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 24) : 8;
+      const out = recommendArtists(store.getState(currentUser(req)), src, n);
+      res.json({ ...bundle(out.picks.flatMap((p) => p.tracks)), ...out });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'internal error' });

@@ -5,7 +5,7 @@ import { WhyPanel } from '../components/WhyPanel';
 import { artistOf, isPlayable, trackOf, USER, tracksByArtist } from '../data/catalog';
 import { score } from '../lib/elo';
 import { order, plural } from '../lib/util';
-import { go, loadHomePick, openArtist, openRank, playTrack, useCrate } from '../state/crate';
+import { go, loadHomeArtists, loadHomePick, openArtist, openRank, playTrack, useCrate } from '../state/crate';
 import { PlaylistCard } from './Playlists';
 
 /** Used only when the recommender cannot be reached: something unranked by the user's highest-ranked artist that has one. */
@@ -18,13 +18,67 @@ function pickFeature(unranked: string[], artistOrder: string[]): { id: string; w
   return { id: unranked[0], why: `You have not ranked anything by ${artistOf(trackOf(unranked[0]).artistId).name} yet.` };
 }
 
+/**
+ * One artist in the discover grid. `note` is an extra line under the genre;
+ * `tracks` are songs to play, otherwise the artist's own songs are used.
+ */
+function ArtistCard({ id, note, tracks: given }: { id: string; note?: string; tracks?: string[] }) {
+  const { artistElo } = useCrate();
+  const ranked = id in artistElo;
+  const playable = given?.filter(isPlayable);
+  const tracks = playable?.length ? playable : (tracksByArtist(id) ?? []).filter(isPlayable);
+  return (
+    <div className="artist-card">
+      <div className="artist-card-main" onClick={() => openArtist(id)}>
+        <Avatar artistId={id} size={64} />
+        <button className="row-text">
+          <span className="row-title">{artistOf(id).name}</span>
+          <span className="row-sub">{artistOf(id).genre || ' '}</span>
+          {note && <span className="row-sub artist-card-note">{note}</span>}
+        </button>
+      </div>
+      <div className="actions is-center">
+        <button className="btn btn-dark btn-small" disabled={!tracks.length} onClick={() => playTrack(tracks[0], tracks)} aria-label={`Play ${artistOf(id).name}`}>
+          Play
+        </button>
+        {ranked ? (
+          <span className="muted small strong">
+            #{order(artistElo).indexOf(id) + 1} · {score(artistElo[id])}
+          </span>
+        ) : (
+          <button className="btn btn-outline btn-small" onClick={() => openRank('artists', id)} aria-label={`Rank ${artistOf(id).name}`}>
+            Rank
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Home() {
-  const { songElo, artistElo, playlists, library, discover: seedArtists, ready, loadError, homePick, homePickBusy, homePickFailed } =
-    useCrate();
+  const {
+    songElo,
+    artistElo,
+    playlists,
+    library,
+    discover: seedArtists,
+    ready,
+    loadError,
+    homePick,
+    homePickBusy,
+    homePickFailed,
+    homeArtists,
+  } = useCrate();
   const unranked = library.filter((id) => !(id in songElo));
   const artistOrder = order(artistElo);
   const fallback = homePickFailed ? pickFeature(unranked, artistOrder) : null;
   const feature = homePick ? { id: homePick.id, why: homePick.reason } : fallback;
+
+  // Recommended artists: on every visit (the tuning may have changed) and whenever something new is rated.
+  const ratedCount = Object.keys(artistElo).length + Object.keys(songElo).length;
+  useEffect(() => {
+    if (ready) void loadHomeArtists();
+  }, [ready, ratedCount]);
 
   // Ask the recommender once the saved ratings are in; the pick then stays until "Another pick".
   useEffect(() => {
@@ -111,40 +165,36 @@ export function Home() {
         </div>
       </section>
 
-      <section className="stack-14">
-        <h2>Discover artists</h2>
-        <div className="grid artist-grid">
-          {discover.map((id) => {
-            const ranked = id in artistElo;
-            const tracks = (tracksByArtist(id) ?? []).filter(isPlayable);
-            return (
-              <div key={id} className="artist-card">
-                <div className="artist-card-main" onClick={() => openArtist(id)}>
-                  <Avatar artistId={id} size={64} />
-                  <button className="row-text">
-                    <span className="row-title">{artistOf(id).name}</span>
-                    <span className="row-sub">{artistOf(id).genre || ' '}</span>
-                  </button>
-                </div>
-                <div className="actions is-center">
-                  <button className="btn btn-dark btn-small" disabled={!tracks.length} onClick={() => playTrack(tracks[0], tracks)} aria-label={`Play ${artistOf(id).name}`}>
-                    Play
-                  </button>
-                  {ranked ? (
-                    <span className="muted small strong">
-                      #{artistOrder.indexOf(id) + 1} · {score(artistElo[id])}
-                    </span>
-                  ) : (
-                    <button className="btn btn-outline btn-small" onClick={() => openRank('artists', id)} aria-label={`Rank ${artistOf(id).name}`}>
-                      Rank
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      {homeArtists === undefined ? null : homeArtists?.length ? (
+        <section className="stack-14">
+          <div className="section-head">
+            <h2>Artists you might like</h2>
+            <button className="btn-link" onClick={() => go('recs')}>
+              Tune recommendations
+            </button>
+          </div>
+          <div className="grid artist-grid">
+            {homeArtists.map((p) => (
+              <ArtistCard
+                key={p.id}
+                id={p.id}
+                tracks={p.tracks}
+                note={p.because.length ? `Because you like ${p.because.join(' and ')}` : undefined}
+              />
+            ))}
+          </div>
+        </section>
+      ) : (
+        <section className="stack-14">
+          <h2>Discover artists</h2>
+          {homeArtists && <p className="muted small">Popular on Crate. Rank a few artists you like and this becomes artists picked for you.</p>}
+          <div className="grid artist-grid">
+            {discover.map((id) => (
+              <ArtistCard key={id} id={id} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {unranked.length > 0 && (
         <section className="list">

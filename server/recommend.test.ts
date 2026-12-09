@@ -15,6 +15,7 @@ import {
   breakdownOf,
   previewTop,
   rank,
+  recommendArtists,
   recommendPlaylist,
   recommendRoutes,
   recommendSong,
@@ -306,6 +307,47 @@ describe('cold start', () => {
   });
 });
 
+describe('recommendArtists', () => {
+  test('lists the top candidates in order, without randomness', () => {
+    const state = user(loved('rock1', 'rock2', 'rock3'));
+    const a = recommendArtists(state, fake);
+    assert.equal(a.coldStart, false);
+    assert.equal(a.picks[0].id, 'rock4');
+    assert.deepEqual(
+      a.picks.map((p) => p.id),
+      previewTop(state, fake, DEFAULT_TUNING, 8).top.map((t) => t.id),
+    );
+    assert.deepEqual(recommendArtists(state, fake), a);
+  });
+
+  test('names the rated artists that pulled each one in, biggest first', () => {
+    const { picks } = recommendArtists(user({ rock1: LOVED, rock2: 1600, rock3: 1600 }), fake);
+    const rock4 = picks.find((p) => p.id === 'rock4')!;
+    assert.equal(rock4.because[0], 'Rock One');
+    assert.ok(rock4.because.length <= 2);
+    assert.equal(new Set(rock4.because).size, rock4.because.length);
+  });
+
+  test('never lists a rated artist, and its songs are playable and unrated', () => {
+    // A song at a neutral 1500 does not make its artist a seed, but is still skipped.
+    const state = user({ ...loved('rock1', 'rock2', 'rock3'), rock5: 1500 }, { 'rock4-1': 1500 });
+    const { picks } = recommendArtists(state, fake);
+    assert.ok(picks.every((p) => !['rock1', 'rock2', 'rock3', 'rock5'].includes(p.id)));
+    const rock4 = picks.find((p) => p.id === 'rock4')!;
+    assert.deepEqual(rock4.tracks, ['rock4-2', 'rock4-3']);
+  });
+
+  test('respects n', () => {
+    assert.equal(recommendArtists(user(loved('rock1', 'rock2', 'rock3')), fake, 2).picks.length, 2);
+  });
+
+  test('a cold start gives no picks', () => {
+    const r = recommendArtists(user(loved('rock1')), fake);
+    assert.equal(r.coldStart, true);
+    assert.deepEqual(r.picks, []);
+  });
+});
+
 describe('recommendPlaylist', () => {
   test(`at most ${PLAYLIST_LENGTH} songs, two per artist, no repeats, nothing rated`, () => {
     const state = user(loved('rock1', 'rock2', 'jazz1', 'jazz2'), { 'rock4-1': LOVED });
@@ -461,6 +503,19 @@ describe('GET /api/recommendations', () => {
     assert.equal(res.status, 200);
     const body = (await res.json()) as { coldStart: boolean; top: { id: string }[] };
     assert.equal(body.top[0].id, 'rock4');
+  });
+
+  test('artists sends the picks and their tracks along', async () => {
+    store.replaceRatings('local', 'artists', loved('rock1', 'rock2', 'rock3'));
+    const res = await fetch(`${base}/artists?n=2`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { coldStart: boolean; picks: { id: string; tracks: string[] }[]; tracks: { id: string }[] };
+    assert.equal(body.coldStart, false);
+    assert.equal(body.picks.length, 2);
+    assert.deepEqual(
+      body.tracks.map((t) => t.id),
+      body.picks.flatMap((p) => p.tracks),
+    );
   });
 
   test("uses the saved ratings and sends the rec's tracks along", async () => {
