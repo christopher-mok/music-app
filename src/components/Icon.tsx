@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 type IconName =
   | 'home' | 'spark' | 'bars' | 'playlist' | 'play' | 'pause' | 'prev' | 'next'
   | 'shuffle' | 'repeat' | 'queue' | 'volume' | 'more' | 'close' | 'visualizer'
-  | 'left' | 'right' | 'pin' | 'grid' | 'expand' | 'shrink';
+  | 'left' | 'right' | 'pin' | 'grid' | 'expand' | 'shrink' | 'bell' | 'people';
 
 /* `fill` icons are solid shapes; the rest are 2px strokes. */
 const ICONS: Record<IconName, { fill?: boolean; body: ReactNode }> = {
@@ -28,6 +28,8 @@ const ICONS: Record<IconName, { fill?: boolean; body: ReactNode }> = {
   grid: { body: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" /> },
   expand: { body: <path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5" /> },
   shrink: { body: <path d="M4 9h5V4M20 9h-5V4M9 20v-5H4M15 20v-5h5" /> },
+  bell: { body: <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4" /> },
+  people: { body: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M15.5 4.8a3.5 3.5 0 0 1 0 6.4M17.5 14.3a6.5 6.5 0 0 1 4 5.7" /></> },
 };
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

@@ -11,11 +11,11 @@ import {
   trackOf,
 } from '../data/catalog';
 import { loadArt } from '../data/art';
-import { loadSaved, loadTaste, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, saveTuning, undoMatchup } from '../data/userApi';
+import { loadSaved, loadTaste, logPlay, onSaveError, saveMatchup, savePlaylists, saveRatings, saveTuning, undoMatchup } from '../data/userApi';
 import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { rand } from '../lib/util';
-import { DEFAULT_TUNING, type Duel, type Elo, type Kind, type Modal, type Playlist, type Rec, type Scores, type Screen, type Taste, type Tuning } from '../types';
+import { DEFAULT_TUNING, type Duel, type Elo, type Kind, type Modal, type Playlist, type Rec, type Screen, type Taste, type Tuning } from '../types';
 import { createStore, useStore } from './store';
 
 /*
@@ -25,7 +25,6 @@ import { createStore, useStore } from './store';
  */
 
 type EloKey = 'songElo' | 'artistElo';
-type ScoreKey = 'songScores' | 'artistScores';
 
 interface UndoSnapshot {
   key: EloKey;
@@ -63,9 +62,6 @@ export interface State {
   /* ratings */
   songElo: Elo;
   artistElo: Elo;
-  /** The user's own 0-10 scores (US2), set directly and saved straight away. */
-  songScores: Scores;
-  artistScores: Scores;
   comps: number;
   /** The row that moved most recently, outlined on the Ratings page. */
   hl: { kind: Kind; id: string } | null;
@@ -124,8 +120,6 @@ const initial: State = {
   visualizer: false,
   songElo: {},
   artistElo: {},
-  songScores: {},
-  artistScores: {},
   comps: 0,
   hl: null,
   rateTab: 'songs',
@@ -167,66 +161,42 @@ export const useLen = () => useStore(posStore, (s) => s.len);
 const { get, set } = store;
 
 export const eloKey = (kind: Kind): EloKey => (kind === 'songs' ? 'songElo' : 'artistElo');
-export const scoreKey = (kind: Kind): ScoreKey => (kind === 'songs' ? 'songScores' : 'artistScores');
 export const labelOf = (kind: Kind, id: string) => (kind === 'songs' ? trackOf(id).title : artistOf(id).name);
 
 /* ------------------------------------------------------------------- startup */
-
-/** Seed value for the n-th starting item: a gentle slope from 1700 down. */
-const seedElo = (ids: string[]) => Object.fromEntries(ids.map((id, i) => [id, 1700 - i * 30]));
 
 /** Highest n among user-made playlist ids (`u<n>`), so new ids never collide with saved ones. */
 const highestUserPlaylist = (playlists: Playlist[]) =>
   playlists.reduce((n, p) => Math.max(n, /^u(\d+)$/.test(p.id) ? Number(p.id.slice(1)) : 0), 0);
 
 /**
- * Load the starting state from the API. A returning user gets their saved
- * ratings and playlists back. A first-time user gets popular real artists and
- * their playable songs, part of it pre-ranked so the ranking pages and
- * matchups have something to work with; that seed is then saved.
+ * Load the starting state from the API: popular artists and their playable
+ * songs to browse and rank, plus whatever this user has saved. A new user
+ * has nothing ranked and no playlists.
  */
 export async function init(attempt = 0): Promise<void> {
   try {
     void loadArt(); // pictures fill in when they arrive; nothing waits for them
     const [{ artistIds, trackIds }, genres, saved] = await Promise.all([loadSeed(), loadGenres(), loadSaved()]);
-    const half = Math.ceil(trackIds.length / 2);
-    const prefs: Pick<State, 'songElo' | 'artistElo' | 'songScores' | 'artistScores' | 'comps' | 'playlists' | 'plCount'> = saved.exists
-      ? {
-          songElo: saved.songElo,
-          artistElo: saved.artistElo,
-          songScores: saved.songScores,
-          artistScores: saved.artistScores,
-          comps: saved.comps,
-          playlists: saved.playlists,
-          plCount: highestUserPlaylist(saved.playlists),
-        }
-      : {
-          songElo: seedElo(trackIds.filter((_, i) => i % 2 === 0).slice(0, 10)),
-          artistElo: seedElo(artistIds.slice(0, 6)),
-          songScores: {},
-          artistScores: {},
-          comps: 0,
-          playlists: [
-            { id: 'p1', name: 'Starter crate', desc: 'Well-known songs to rank first.', ids: trackIds.slice(0, half), color: PLAYLIST_COLORS[0] },
-            { id: 'p2', name: 'Second spin', desc: 'A few more from the same artists.', ids: trackIds.slice(half), color: PLAYLIST_COLORS[1] },
-          ],
-          plCount: 0,
-        };
     set({
       ready: true,
       loadError: '',
       library: trackIds,
       discover: artistIds,
       genres,
-      ...prefs,
+      songElo: saved.songElo,
+      artistElo: saved.artistElo,
+      comps: saved.comps,
+      playlists: saved.playlists,
+      plCount: highestUserPlaylist(saved.playlists),
       cur: trackIds[0] ?? '',
       queue: trackIds,
-      openPl: prefs.playlists[0]?.id ?? '',
+      openPl: saved.playlists[0]?.id ?? '',
       artistId: artistIds[0] ?? '',
     });
     if (saved.tuning) set({ tuning: saved.tuning });
     syncHistory();
-    autosave(!saved.exists);
+    autosave();
   } catch (e) {
     // `npm run dev` starts the API alongside Vite, so it may need a moment.
     if (attempt < 5) {
@@ -251,16 +221,14 @@ function saveField(key: SavedKey, s: State) {
 
 /**
  * Watch the saved fields and send each one to the server shortly after it
- * changes (several votes in a row become one save). `now` also saves the
- * current values straight away, for a first-time user's seed.
+ * changes (several votes in a row become one save).
  */
-function autosave(now: boolean) {
+function autosave() {
   if (autosaving) return;
   autosaving = true;
   onSaveError(flash);
   let last = get();
   const timers: Partial<Record<SavedKey, number>> = {};
-  if (now) SAVED.forEach((k) => saveField(k, last));
   const flush = () => {
     for (const k of SAVED) {
       if (timers[k] === undefined) continue;
@@ -398,8 +366,16 @@ export const setQuery = (q: string) => set({ q, searching: true });
 /* -------------------------------------------------------------------- player */
 
 const source: AudioSource = new PreviewSource({
-  onTime: (pos, len) => posStore.set({ pos, len }),
-  onEnded: () => next(true),
+  onTime: (pos, len) => {
+    // normal playback moves in small steps. bigger jump is a seek, which is not listening.
+    const step = pos - posStore.get().pos;
+    if (step > 0 && step < 2) heard += step;
+    posStore.set({ pos, len });
+  },
+  onEnded: () => {
+    logHeard();
+    next(true);
+  },
   onError: (message) => {
     loaded = ''; // so pressing play loads the song again
     set({ playing: false });
@@ -408,8 +384,20 @@ const source: AudioSource = new PreviewSource({
 });
 /** The track the audio source currently holds, so play/pause can resume it. */
 let loaded = '';
+/** sec of loaded track heard since was last logged. */
+let heard = 0;
+/** Anything shorter is a skip, not a listen. */
+const MIN_HEARD_SECONDS = 5;
+
+/** save what was heard of loaded track (for the listening stats), once. */
+function logHeard() {
+  if (loaded && heard >= MIN_HEARD_SECONDS) logPlay(loaded, Math.round(heard));
+  heard = 0;
+}
+window.addEventListener('pagehide', logHeard);
 
 async function start(id: string) {
+  logHeard();
   loaded = id;
   posStore.set({ pos: 0, len: 30 });
   const result = await source.play(trackOf(id));
@@ -475,6 +463,7 @@ function switchTo(id: string) {
   if (get().playing) void start(id);
   else {
     source.pause();
+    logHeard();
     loaded = '';
   }
 }
@@ -670,20 +659,6 @@ export function skipDuel() {
   // No matchup is saved for a skip, so there is nothing for undo to take back.
   if (s.focus) set({ ...finish(s, m, settleHere(s.focus)), undo: null });
   else set({ duel: pickPair(s[eloKey(m.kind)], s.duel ? rand([s.duel.a, s.duel.b]) : null) });
-}
-
-/* -------------------------------------------------------------- 0-10 scores */
-
-/** Give a song or artist the user's own 0-10 score, or clear it with null. Saved immediately. */
-export function setScore(kind: Kind, id: string, score: number | null) {
-  const key = scoreKey(kind);
-  const current = get()[key];
-  if ((current[id] ?? null) === score) return;
-  const next = { ...current };
-  if (score === null) delete next[id];
-  else next[id] = score;
-  set({ [key]: next } as Partial<State>);
-  saveScore(kind, id, score);
 }
 
 /* -------------------------------------------------------------------- popups */

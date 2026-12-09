@@ -359,91 +359,6 @@ input[type='range'] {
   color: #fff;
 }
 
-/* The user's own rating, as stars (ScorePicker). */
-.score-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.score-picker-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.score-picker-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Five stars; each has a grey outline, a filled copy clipped to 0, 50 or 100%, and two invisible half-width buttons. */
-.stars {
-  display: flex;
-}
-
-.star {
-  position: relative;
-  width: 36px;
-  height: 44px;
-  display: flex;
-  align-items: center;
-}
-
-.star svg {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  fill: var(--surface-2);
-  stroke: var(--line-strong);
-  stroke-width: 1;
-  stroke-linejoin: round;
-}
-
-.star-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  pointer-events: none;
-}
-
-.star-fill svg {
-  fill: var(--ink);
-  stroke: var(--ink);
-}
-
-/* While the cursor is choosing, the fill is the accent colour, so a preview never looks like the saved rating. */
-.star.is-preview .star-fill svg {
-  fill: var(--accent);
-  stroke: var(--accent);
-}
-
-.star-half {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 50%;
-  border-radius: 6px;
-}
-
-.star-half.is-left {
-  left: 0;
-}
-
-.star-half.is-right {
-  right: 0;
-}
-
-.score-clear {
-  margin-left: 4px;
-}
-
 .card {
   border: 1px solid var(--line);
   transition: transform 0.1s ease-out, border-color 0.15s ease;
@@ -1408,14 +1323,6 @@ button.row-main:focus-visible .play-badge,
 
 .menu-section .eyebrow {
   padding: 0 12px 4px;
-}
-
-.score-menu {
-  padding: 12px 12px 4px;
-}
-
-.score-menu .eyebrow {
-  padding: 0;
 }
 
 .menu-state {
@@ -2592,4 +2499,249 @@ button.row-main:focus-visible .play-badge,
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+/* ------------------------------------------------------------ profile tabs */
+
+.activity-date {
+  margin-top: 14px;
+}
+
+.top-cols {
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 32px;
+}
+
+.top-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.top-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+
+.top-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-transform: capitalize;
+}
+
+.top-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+/* ----------------------------------------------------------------- sign-in */
+
+.sign-in {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ social */
+
+.topbar-actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.topbar-actions + .profile-btn {
+  margin-left: 0;
+}
+
+/* New friends' activity since the bell was last opened. */
+.icon-btn.has-dot {
+  position: relative;
+}
+
+.icon-btn.has-dot::after {
+  content: '';
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.social-panel {
+  flex: none;
+  width: 340px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 16px;
+  border-left: 1px solid var(--line);
+  background: #fff;
+}
+
+.social-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.social-head h2 {
+  font-size: 18px;
+}
+
+.social-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.social-entry,
+.social-person {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.social-entry:hover {
+  background: var(--hover);
+}
+
+.social-avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  font-weight: 700;
+}
+
+.social-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.social-name {
+  font-weight: 600;
+}
+
+.social-score {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* No room beside the page: the panel covers it instead. */
+@media (max-width: 900px) {
+  .social-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    width: auto;
+    border-left: 0;
+  }
+}
+
+/* ------------------------------------------------------------- artist page */
+
+.artist-name {
+  font-size: 48px;
+}
+
+/* 0-10 score in a circle: outlined by default, filled for user's own. */
+.score-circle {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-circle.is-accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.score-circle.is-empty {
+  color: var(--muted);
+}
+
+.artist-about {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.artist-genres {
+  color: var(--accent);
+  font-size: 17px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.score-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+  padding-top: 12px;
+}
+
+.score-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.score-card-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ----------------------------------------------------------------- account */
+
+.account-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
 }

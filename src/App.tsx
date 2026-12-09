@@ -12,6 +12,7 @@ import { Ratings } from './pages/Ratings';
 import { Recommendations } from './pages/Recommendations';
 import { useCrate } from './state/crate';
 import type { Screen } from './types';
+import { SocialPanel } from './components/SocialPanel';
 import { useShortcuts } from './lib/shortcuts';
 
 const PAGES: Record<Screen, () => JSX.Element> = {
@@ -55,6 +56,7 @@ export default function App() {
             </div>
           </div>
         </main>
+        <SocialPanel />
       </div>
       <TabBar />
       <PlayerBar />

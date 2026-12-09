@@ -13,9 +13,12 @@ import { fileURLToPath } from 'node:url';
 import { MusicData } from 'music-data';
 import { mkdirSync } from 'node:fs';
 import { ArtService } from './art';
+import { authEnabled, requireUser } from './auth';
 import { type Catalogue, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
 import { type SimSource, rank, recommendRoutes } from './recommend';
+import { socialRoutes } from './social';
+import { type StatsSource, statsRoutes } from './stats';
 import { tasteRoutes } from './taste';
 
 /* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
@@ -211,6 +214,26 @@ const catalogue: Catalogue = {
   missingArtists: (ids) => missing('artists', 'mbid', ids),
 };
 
+/* evertyhing about one user needs to know who is asking. see auth.ts. */
+app.use(
+  ['/api/me', '/api/recommendations', '/api/taste', '/api/social'],
+  requireUser((id, name) => users.saveProfile(id, name)),
+);
+
+/* following. friends' feed & listening activity. see social.ts. */
+app.use('/api/social', socialRoutes(users));
+
+/* listening stats. see stats.ts. Mounted first, since sits under /api/me. */
+const trackInfo = db.prepare(
+  `SELECT t.artist_mbid AS artistId, a.country,
+          (SELECT genre FROM genres g WHERE g.artist_mbid = a.mbid ORDER BY g.weight DESC LIMIT 1) AS genre
+   FROM tracks t JOIN artists a ON a.mbid = t.artist_mbid WHERE t.id = ?`,
+);
+const statsSource: StatsSource = {
+  track: (id) => (trackInfo.get(Number(id)) as ReturnType<StatsSource['track']> | undefined) ?? null,
+};
+app.use('/api/me/stats', statsRoutes(users, statsSource));
+
 app.use('/api/me', userRoutes(users, catalogue));
 
 /* Recommendations (US4, US5): see recommend.ts. */
@@ -258,7 +281,6 @@ app.get('/api/artists/:mbid/details', route((req, res) => {
       beginYear: a.begin_year,
       endYear: a.end_year,
       popularity: a.popularity_percentile,
-      aliases: a.aliases.filter((n) => n !== a.name).slice(0, 3),
     },
   });
 }));
@@ -300,4 +322,5 @@ app.get('/api/preview/:id', route(async (req, res) => {
 app.listen(PORT, () => {
   const info = md.datasetInfo();
   console.log(`Crate API on http://localhost:${PORT} (${info.catalog_artists} artists, ${info.tracks} tracks)`);
+  console.log(authEnabled ? 'Accounts: Firebase sign-in required.' : 'Accounts: off, everyone is the local user.');
 });

@@ -37,9 +37,6 @@ export interface Playlist {
 
 export type Elo = Record<string, number>;
 
-/** Item id -> the user's own 0-10 score (US2). Separate from Elo. */
-export type Scores = Record<string, number>;
-
 export type Screen = 'home' | 'recs' | 'ratings' | 'playlists' | 'playlist' | 'artist' | 'profile';
 
 export type Modal =
@@ -160,4 +157,74 @@ export type Rec =
 export interface Duel {
   a: string;
   b: string;
+}
+
+/** one item user ranked and when its rating last changed (server/userStore.ts). */
+export interface Activity {
+  kind: Kind;
+  id: string;
+  /** ISO time. */
+  at: string;
+}
+
+export interface Top {
+  /** Artist id, genre name or country code. */
+  key: string;
+  seconds: number;
+}
+
+/** waht the user played over the last `days` days (server/stats.ts). */
+export interface Stats {
+  days: number;
+  seconds: number;
+  plays: number;
+  songs: number;
+  artists: number;
+  topArtists: Top[];
+  topGenres: Top[];
+  topCountries: Top[];
+}
+
+/** another account, as seen by the signed-in user (server/userStore.ts). */
+export interface Person {
+  id: string;
+  name: string;
+  following: boolean;
+  followsYou: boolean;
+}
+
+/** something a followed person ranked. `elo` is their rating */
+export interface FeedItem extends Activity {
+  userId: string;
+  name: string;
+  elo: number;
+}
+
+/** last song a followed person played. */
+export interface Listening {
+  userId: string;
+  name: string;
+  trackId: string;
+  at: string;
+}
+
+/** where the user stands among everyone who has ranked something, by how much they ranked. */
+export interface Standing {
+  position: number;
+  of: number;
+}
+
+export interface Social {
+  people: Person[];
+  feed: FeedItem[];
+  listening: Listening[];
+  standing: Standing;
+}
+
+export type MeanRating = { elo: number; n: number } | null;
+
+/** How one song or artist is rated by the people you follow, and by everyone. */
+export interface ItemRatings {
+  friends: MeanRating;
+  everyone: MeanRating;
 }

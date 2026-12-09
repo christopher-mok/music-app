@@ -28,6 +28,54 @@ export interface Playlist {
   color: string;
 }
 
+/** one item user ranked, and when its rating last changed (ISO time, UTC). */
+export interface Activity {
+  kind: Kind;
+  id: string;
+  at: string;
+}
+
+/** another account, as seen by the user asking. */
+export interface Person {
+  id: string;
+  name: string;
+  following: boolean;
+  followsYou: boolean;
+}
+
+/** something a followed person ranked. `elo` is their rating, NOT reader's. */
+export interface FeedItem extends Activity {
+  userId: string;
+  name: string;
+  elo: number;
+}
+
+/** last song a followed person played. */
+export interface Listening {
+  userId: string;
+  name: string;
+  trackId: string;
+  at: string;
+}
+
+export type MeanRating = { elo: number; n: number } | null;
+
+/** where user stands among everyone who has ranked something, by how much they ranked. */
+export interface Standing {
+  position: number;
+  of: number;
+}
+
+/** track's listening over a period. */
+export interface PlayTotal {
+  trackId: string;
+  seconds: number;
+  plays: number;
+}
+
+/** most accounts listed at once. 200 fornow. */
+const PEOPLE_LIMIT = 200;
+
 export interface UserState {
   /** False until something has been saved for this user, so the client knows to seed. */
   exists: boolean;
@@ -89,6 +137,28 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
   PRIMARY KEY (user_id, playlist_id, position),
   FOREIGN KEY (user_id, playlist_id) REFERENCES playlists (user_id, id) ON DELETE CASCADE
 );
+/* Accounts and who follows whom. Kept apart from users, which "reset" deletes along with a user's saved data. */
+CREATE TABLE IF NOT EXISTS profiles (
+  user_id    TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id TEXT NOT NULL REFERENCES profiles(user_id),
+  followee_id TEXT NOT NULL REFERENCES profiles(user_id),
+  created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (follower_id, followee_id),
+  CHECK (follower_id <> followee_id)
+);
+CREATE INDEX IF NOT EXISTS follows_followee ON follows (followee_id);
+CREATE TABLE IF NOT EXISTS plays (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id   TEXT NOT NULL REFERENCES users(id),
+  track_id  TEXT NOT NULL,
+  seconds   INTEGER NOT NULL CHECK (seconds > 0),
+  played_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS plays_user ON plays (user_id, played_at);
 CREATE TABLE IF NOT EXISTS rec_settings (
   user_id    TEXT PRIMARY KEY REFERENCES users(id),
   listeners  REAL NOT NULL,
@@ -191,14 +261,161 @@ export class UserStore {
     });
   }
 
-  /** Replace one kind's whole rating table (ratings are small, and undo can remove entries). */
+  /**
+   * make one kind's ratings equal `elo` (ratings are small, and undo can remove
+   * entries). Rows whose rating did not change keep their `updated_at`, which
+   * is what the activity feed orders by.
+   */
   replaceRatings(userId: string, kind: Kind, elo: Elo) {
     this.tx(() => {
       this.ensureUser(userId);
-      this.db.prepare('DELETE FROM ratings WHERE user_id = ? AND kind = ?').run(userId, kind);
-      const ins = this.db.prepare('INSERT INTO ratings (user_id, kind, item_id, elo) VALUES (?, ?, ?, ?)');
-      for (const [id, value] of Object.entries(elo)) ins.run(userId, kind, id, value);
+      this.db
+        .prepare('DELETE FROM ratings WHERE user_id = ? AND kind = ? AND item_id NOT IN (SELECT value FROM json_each(?))')
+        .run(userId, kind, JSON.stringify(Object.keys(elo)));
+      const upsert = this.db.prepare(
+        `INSERT INTO ratings (user_id, kind, item_id, elo) VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id, kind, item_id) DO UPDATE SET elo = excluded.elo, updated_at = CURRENT_TIMESTAMP
+         WHERE elo <> excluded.elo`,
+      );
+      for (const [id, value] of Object.entries(elo)) upsert.run(userId, kind, id, value);
     });
+  }
+
+  /** items whose rating changed most recently, newest first. */
+  recentRatings(userId: string, limit: number): Activity[] {
+    return this.db
+      .prepare(
+        `SELECT kind, item_id AS id, strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) AS at
+         FROM ratings WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(userId, limit) as unknown as Activity[];
+  }
+
+  /* ------------------------------------------------------------ social */
+
+  /** create account on first sign-in. keep its name current. */
+  saveProfile(userId: string, name: string) {
+    this.db
+      .prepare(
+        `INSERT INTO profiles (user_id, name) VALUES (?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name`,
+      )
+      .run(userId, name);
+  }
+
+  /** every other account, by name, with which way the follows go. */
+  people(userId: string): Person[] {
+    const rows = this.db
+      .prepare(
+        `SELECT p.user_id AS id, p.name,
+                EXISTS (SELECT 1 FROM follows WHERE follower_id = :me AND followee_id = p.user_id) AS following,
+                EXISTS (SELECT 1 FROM follows WHERE follower_id = p.user_id AND followee_id = :me) AS followsYou
+         FROM profiles p WHERE p.user_id <> :me ORDER BY p.name COLLATE NOCASE LIMIT ${PEOPLE_LIMIT}`,
+      )
+      .all({ me: userId }) as unknown as { id: string; name: string; following: number; followsYou: number }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, following: !!r.following, followsYou: !!r.followsYou }));
+  }
+
+  /** flase when either account does not exist (or they are the same one). */
+  follow(userId: string, otherId: string): boolean {
+    const known = this.db.prepare('SELECT COUNT(*) AS n FROM profiles WHERE user_id IN (?, ?)').get(userId, otherId) as { n: number };
+    if (known.n !== 2) return false;
+    this.db.prepare('INSERT OR IGNORE INTO follows (follower_id, followee_id) VALUES (?, ?)').run(userId, otherId);
+    return true;
+  }
+
+  unfollow(userId: string, otherId: string) {
+    this.db.prepare('DELETE FROM follows WHERE follower_id = ? AND followee_id = ?').run(userId, otherId);
+  }
+
+  /** what ppl the user follows ranked most recently, newest first. */
+  friendFeed(userId: string, limit: number): FeedItem[] {
+    return this.db
+      .prepare(
+        `SELECT p.user_id AS userId, p.name, r.kind, r.item_id AS id, r.elo,
+                strftime('%Y-%m-%dT%H:%M:%SZ', r.updated_at) AS at
+         FROM follows f
+         JOIN profiles p ON p.user_id = f.followee_id
+         JOIN ratings r ON r.user_id = f.followee_id
+         WHERE f.follower_id = ? ORDER BY r.updated_at DESC, r.rowid DESC LIMIT ?`,
+      )
+      .all(userId, limit) as unknown as FeedItem[];
+  }
+
+  /** last song each followed person played, most recent first. ppl who have played nothing left out. */
+  friendListening(userId: string): Listening[] {
+    // w a lone MAX(), SQLite takes the other columns from the row that holds the maximum.
+    return this.db
+      .prepare(
+        `SELECT p.user_id AS userId, p.name, pl.track_id AS trackId,
+                strftime('%Y-%m-%dT%H:%M:%SZ', MAX(pl.played_at)) AS at
+         FROM follows f
+         JOIN profiles p ON p.user_id = f.followee_id
+         JOIN plays pl ON pl.user_id = f.followee_id
+         WHERE f.follower_id = ? GROUP BY f.followee_id ORDER BY at DESC`,
+      )
+      .all(userId) as unknown as Listening[];
+  }
+
+  /** how one song or artist is rated by the people the user follows, and by everyone. */
+  ratingsOf(userId: string, kind: Kind, id: string): { friends: MeanRating; everyone: MeanRating } {
+    const mean = (row: unknown): MeanRating => {
+      const { elo, n } = row as { elo: number | null; n: number };
+      return elo === null ? null : { elo, n };
+    };
+    return {
+      friends: mean(
+        this.db
+          .prepare(
+            `SELECT AVG(r.elo) AS elo, COUNT(*) AS n FROM ratings r
+             JOIN follows f ON f.followee_id = r.user_id AND f.follower_id = ?
+             WHERE r.kind = ? AND r.item_id = ?`,
+          )
+          .get(userId, kind, id),
+      ),
+      everyone: mean(this.db.prepare('SELECT AVG(elo) AS elo, COUNT(*) AS n FROM ratings WHERE kind = ? AND item_id = ?').get(kind, id)),
+    };
+  }
+
+  /** position 1 has ranked the most songs and artists. Someone w nothing ranked comes after everyone who has. */
+  standing(userId: string): Standing {
+    return this.db
+      .prepare(
+        `WITH ranked AS (SELECT user_id, COUNT(*) AS n FROM ratings GROUP BY user_id),
+              mine AS (SELECT COALESCE((SELECT n FROM ranked WHERE user_id = ?), 0) AS n)
+         SELECT (SELECT COUNT(*) FROM ranked, mine WHERE ranked.n > mine.n) + 1 AS position,
+                (SELECT COUNT(*) FROM ranked) + (SELECT n = 0 FROM mine) AS "of"`,
+      )
+      .get(userId) as unknown as Standing;
+  }
+
+  /** remove account and everything saved for it, including follows in both directions. */
+  deleteAccount(userId: string) {
+    this.reset(userId);
+    this.tx(() => {
+      this.db.prepare('DELETE FROM follows WHERE follower_id = ? OR followee_id = ?').run(userId, userId);
+      this.db.prepare('DELETE FROM profiles WHERE user_id = ?').run(userId);
+    });
+  }
+
+  /* ----------------------------------------------------------- listening */
+
+  /** record that the user heard `seconds` of a track. */
+  addPlay(userId: string, trackId: string, seconds: number) {
+    this.tx(() => {
+      this.ensureUser(userId);
+      this.db.prepare('INSERT INTO plays (user_id, track_id, seconds) VALUES (?, ?, ?)').run(userId, trackId, seconds);
+    });
+  }
+
+  /** listening per track over the last `days` days. */
+  playsSince(userId: string, days: number): PlayTotal[] {
+    return this.db
+      .prepare(
+        `SELECT track_id AS trackId, SUM(seconds) AS seconds, COUNT(*) AS plays
+         FROM plays WHERE user_id = ? AND played_at >= datetime('now', ?) GROUP BY track_id`,
+      )
+      .all(userId, `-${days} days`) as unknown as PlayTotal[];
   }
 
   /** Give an item a 0-10 score, replacing any earlier one. */
@@ -260,7 +477,7 @@ export class UserStore {
   /** Forget everything saved for a user (used by "reset" and tests). */
   reset(userId: string) {
     this.tx(() => {
-      for (const t of ['rec_settings', 'playlist_tracks', 'playlists', 'matchups', 'scores', 'ratings']) {
+      for (const t of ['rec_settings', 'plays', 'playlist_tracks', 'playlists', 'matchups', 'scores', 'ratings']) {
         this.db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
       }
       this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);

@@ -1,16 +1,13 @@
+import { useEffect, useState } from 'react';
 import { ArtistRow } from '../components/ArtistRow';
 import { SongRow } from '../components/SongRow';
-import { TasteSection } from '../components/TasteSection';
+import { ProfileTabs } from '../components/ProfileTabs';
 import { artistOf, trackOf, USER } from '../data/catalog';
-import { order } from '../lib/util';
+import { deleteAccount } from '../data/userApi';
+import { authEnabled, signOut } from '../lib/auth';
+import { order, plural } from '../lib/util';
 import { showRatings, useCrate } from '../state/crate';
-
-/**
- * Placeholder for the user's standing among all Crate users, which is meant to
- * depend on how many songs they have ranked. There are no other users yet, so
- * this is a stand-in formula; replace it with a value from the backend.
- */
-const globalRank = (songsRanked: number) => Math.max(1, 1200 - songsRanked * 40);
+import { refreshSocial, useSocial } from '../state/social';
 
 /** The two genres that show up most in the user's top six songs. */
 function topGenres(songOrder: string[]): string {
@@ -26,8 +23,56 @@ function topGenres(songOrder: string[]): string {
     .toLowerCase();
 }
 
+/** sgin out or delete the account after a second, explicit click. */
+function AccountActions() {
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState('');
+
+  const remove = async () => {
+    try {
+      await deleteAccount();
+      await signOut();
+    } catch (e) {
+      console.error(e);
+      setError('Could not delete your account. Try again.');
+    }
+  };
+
+  return (
+    <footer className="account-actions">
+      {confirming ? (
+        <>
+          <p role="alert">
+            {error || 'Delete your account? Your rankings, playlists, listening history and follows are removed for good.'}
+          </p>
+          <div className="actions">
+            <button className="btn btn-outline is-danger" onClick={() => void remove()}>
+              Yes, delete my account
+            </button>
+            <button className="btn btn-outline" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="actions">
+          <button className="btn btn-outline" onClick={() => void signOut()}>
+            Sign out
+          </button>
+          <button className="btn btn-outline is-danger" onClick={() => setConfirming(true)}>
+            Delete account
+          </button>
+        </div>
+      )}
+    </footer>
+  );
+}
+
 export function Profile() {
   const { songElo, artistElo, playlists, comps } = useCrate();
+  const { people, standing } = useSocial();
+  // standing follows what was ranked since the last refresh.
+  useEffect(() => void refreshSocial(), []);
   const songs = order(songElo);
   const artists = order(artistElo);
   const stats = [
@@ -46,9 +91,14 @@ export function Profile() {
         <div className="hero-text">
           <div className="profile-name">
             <h1>{USER.name}</h1>
-            <span className="rank-badge">Rank on Crate #{globalRank(songs.length)}</span>
+            <span className="rank-badge" title={`Out of ${standing.of}, by how many songs and artists are ranked`}>
+              Rank on Crate #{standing.position}
+            </span>
           </div>
           {topGenres(songs) && <p className="muted">Leaning {topGenres(songs)}, going by the top of your song ranking.</p>}
+          <p className="muted small">
+            {plural(people.filter((p) => p.followsYou).length, 'follower')} · {people.filter((p) => p.following).length} following
+          </p>
         </div>
       </header>
 
@@ -60,8 +110,6 @@ export function Profile() {
           </div>
         ))}
       </div>
-
-      <TasteSection />
 
       <div className="grid two-col">
         <section className="list">
@@ -87,6 +135,10 @@ export function Profile() {
           ))}
         </section>
       </div>
+
+      <ProfileTabs />
+
+      {authEnabled && <AccountActions />}
     </>
   );
 }

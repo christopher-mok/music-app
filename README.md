@@ -19,7 +19,7 @@ Open http://localhost:5173. The API runs on port 8787 (change it with `API_PORT`
 
 - `src/`: React app. State and actions are in `state/crate.ts`.
 - `server/index.ts`: Express API for the catalogue and preview links.
-- `server/userStore.ts`, `server/userRoutes.ts`: saved Elo ratings, 0–10 ratings (shown as five stars with half stars), matchups and playlists (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
+- `server/userStore.ts`, `server/userRoutes.ts`: saved Elo ratings, matchups and playlists (the app shows each Elo rating as a 0–10 score; the separate 0–10 score routes are no longer used by the app) (`/api/me`). They are stored in `.data/user.db`, which git ignores. Set `USER_DB` to use another file. Delete the file, or send `DELETE /api/me`, to start over.
 - `server/recommend.ts`: recommendations (`/api/recommendations`), see Recommendations below.
 - `server/tuning.ts`: the user's recommender settings (signal weights and popularity dial), saved with `PUT /api/me/tuning`.
 - `server/taste.ts`: "your taste in words" (`/api/taste`), see Tuning and taste below.
@@ -71,10 +71,10 @@ The swirl button in the player opens a MilkDrop visualizer ([Butterchurn](https:
 
 Use the arrow keys to change preset, `H` to hold, `B` to browse, `F` for fullscreen and `Esc` to close. The preset list is in `src/data/visualizerPresets.ts`.
 
-## Not real yet
+## Accounts
 
-- There are no accounts. Everyone shares one saved user (`currentUser` in `server/userRoutes.ts`), who starts with some items already ranked.
-- The profile's "Rank on Crate" is a made-up formula.
+- Accounts are optional. With the Firebase values from `.env.example` in `.env`, people sign in with Google and each has their own data, follows and feed (`server/auth.ts`, `server/social.ts`). Without `.env`, everyone shares one local user. A new user starts with nothing ranked.
+- The profile's "Rank on Crate" orders people by how many songs and artists they have ranked.
 
 ## Changing the data
 

@@ -19,16 +19,19 @@ export const LIMITS = {
   playlistTracks: 1000,
   name: 100,
   desc: 300,
+  /** previews 30s; leaves room for full songs later. */
+  playSeconds: 3600,
+  activity: 50,
   /** Elo values outside this range can only come from a bug or a hand-made request. */
   eloMin: 0,
   eloMax: 4000,
 };
 
 /*
- * No accounts yet: everyone is the same local user. When auth is added,
- * read the id from the session here and nothing else has to change.
+ * signed-in user's id, set by `requireUser` (auth.ts). with no accounts
+ * configured (local development and tests) everyone is the same local user.
  */
-export const currentUser = (_req: Request) => 'local';
+export const currentUser = (req: Request): string => req.res?.locals.userId ?? 'local';
 
 class BadRequest extends Error {}
 
@@ -156,6 +159,23 @@ export function userRoutes(store: UserStore, cat: Catalogue): Router {
   /** Replace every playlist, in order: body { playlists: Playlist[] }. */
   r.put('/playlists', route((req, res) => {
     store.replacePlaylists(currentUser(req), parsePlaylists(cat, req.body));
+    res.status(204).end();
+  }));
+
+  /** what user ranked most recently: [{ kind, id, at }], newest first. */
+  r.get('/activity', route((req, res) => {
+    res.json(store.recentRatings(currentUser(req), LIMITS.activity));
+  }));
+
+  /** record a listen: body { trackId, seconds }. */
+  r.post('/plays', route((req, res) => {
+    const { trackId, seconds } = isObject(req.body) ? req.body : {};
+    if (typeof trackId !== 'string' || !trackId) return fail('trackId is required');
+    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > LIMITS.playSeconds) {
+      return fail(`seconds must be a whole number from 1 to ${LIMITS.playSeconds}`);
+    }
+    checkIds(cat, 'songs', [trackId]);
+    store.addPlay(currentUser(req), trackId, seconds);
     res.status(204).end();
   }));
 

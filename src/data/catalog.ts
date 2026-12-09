@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/auth';
 import { createStore } from '../state/store';
 import type { Artist, Rec, Track } from '../types';
 
@@ -57,7 +58,7 @@ function ingest(b: Bundle) {
 /* --------------------------------------------------------------------- http */
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await authFetch(path);
   if (!res.ok) throw new Error(`${path} failed with ${res.status}`);
   return (await res.json()) as T;
 }
@@ -173,7 +174,6 @@ export interface ArtistDetails {
     endYear: number | null;
     /** popl percentile. 0 to 1 */
     popularity: number | null;
-    aliases: string[];
   };
   /** Ids of the closest artists. best first */
   similar: string[];
@@ -242,5 +242,11 @@ export const COVER_SPOTS: Array<[string, string]> = [
 
 export const PLAYLIST_COLORS = ['#35607E', '#A3336B', '#2E7D5B', '#8A5A12'];
 
-/* The signed-in user is still hard-coded; accounts are a separate task. */
+/* shown in greetings and avatars. default is for running without accounts. */
 export const USER = { name: 'Chris', initial: 'C' };
+
+/** called once at sign-in, before any page renders (see AuthGate). */
+export function setUserName(fullName: string) {
+  USER.name = fullName.trim().split(/\s+/)[0] || USER.name;
+  USER.initial = USER.name[0].toUpperCase();
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { USER, search, type SearchResult } from '../data/catalog';
 import { closeSearch, go, goBack, goForward, openSearch, setQuery, useCrate } from '../state/crate';
+import { togglePanel, useSocial } from '../state/social';
 import { ArtistRow } from './ArtistRow';
 import { Icon } from './Icon';
 import { SongRow } from './SongRow';
@@ -8,6 +9,7 @@ import { SongRow } from './SongRow';
 /** Pinned bar above every page: Home (phone width only), back and forward, the search field and the profile button. */
 export function TopBar() {
   const { q, searching, navIdx, navMax, screen } = useCrate();
+  const { panel, unseen } = useSocial();
   const input = useRef<HTMLInputElement>(null);
 
   const cancel = () => {
@@ -51,6 +53,26 @@ export function TopBar() {
             Cancel
           </button>
         )}
+        <div className="topbar-actions">
+          <button
+            className={`icon-btn${panel === 'feed' ? ' is-on' : ''}${unseen ? ' has-dot' : ''}`}
+            onClick={() => togglePanel('feed')}
+            aria-label={unseen ? "Friends' activity (new)" : "Friends' activity"}
+            aria-pressed={panel === 'feed'}
+            title="Friends' activity"
+          >
+            <Icon name="bell" />
+          </button>
+          <button
+            className={`icon-btn${panel === 'friends' ? ' is-on' : ''}`}
+            onClick={() => togglePanel('friends')}
+            aria-label="Listening activity"
+            aria-pressed={panel === 'friends'}
+            title="Listening activity"
+          >
+            <Icon name="people" />
+          </button>
+        </div>
         <button className="profile-btn" onClick={() => go('profile')} aria-label="Your profile">
           {USER.initial}
         </button>
