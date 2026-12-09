@@ -1864,6 +1864,11 @@ button.row-main:focus-visible .play-badge,
   color: var(--dim);
 }
 
+.viz-message-actions {
+  display: flex;
+  gap: 10px;
+}
+
 .viz-paused {
   display: flex;
   align-items: center;

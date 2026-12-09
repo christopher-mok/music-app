@@ -17,6 +17,10 @@ const COUNT = PRESETS.length;
 /** Outlives the component, so reopening resumes on the same preset. */
 let savedDeck: Deck = { index: 0, held: false, elapsed: 0 };
 
+/** Set once the photosensitivity warning is accepted, so it shows once per visit. */
+let warned = false;
+const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 function toggleFullscreen(el: HTMLElement | null) {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void el?.requestFullscreen?.().catch(() => undefined);
@@ -30,8 +34,9 @@ export function MilkdropVisualizer() {
   const [engine, setEngine] = useState<Milkdrop | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  // MilkDrop is nothing but motion, so ask first if the system says to reduce it.
-  const [consented, setConsented] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  // MilkDrop flashes and moves fast, so everyone is warned before it starts (WCAG 2.3.1).
+  const [consented, setConsented] = useState(() => warned);
+  const consentButton = useRef<HTMLButtonElement>(null);
   const [deck, setDeck] = useState(savedDeck);
   const [browsing, setBrowsing] = useState(false);
   const [idle, setIdle] = useState(false);
@@ -97,7 +102,7 @@ export function MilkdropVisualizer() {
     const app = document.getElementById('root')!;
     const opener = document.activeElement as HTMLElement | null;
     app.inert = true;
-    root.current?.focus();
+    (consentButton.current ?? root.current)?.focus();
     return () => {
       app.inert = false;
       opener?.focus();
@@ -220,10 +225,28 @@ export function MilkdropVisualizer() {
       </header>
 
       {!consented ? (
-        <div className="viz-message">
-          <h2>This is a lot of motion</h2>
-          <p>Your system asks for reduced motion. The visualizer has fast movement and changing light.</p>
-          <button className="viz-pill is-solid" onClick={() => setConsented(true)}>Show it anyway</button>
+        <div className="viz-message" role="alertdialog" aria-labelledby="viz-warning-title" aria-describedby="viz-warning-text">
+          <h2 id="viz-warning-title">Flashing lights and fast motion</h2>
+          <p id="viz-warning-text">
+            The visualizer has rapidly changing light and fast movement, which may affect people with photosensitive epilepsy.
+            {prefersReducedMotion() && ' Your system also asks for reduced motion.'}
+          </p>
+          <div className="viz-message-actions">
+            <button
+              ref={consentButton}
+              className="viz-pill is-solid"
+              onClick={() => {
+                warned = true;
+                setConsented(true);
+                root.current?.focus(); // the button is about to unmount
+              }}
+            >
+              Show visualizer
+            </button>
+            <button className="viz-pill" onClick={toggleVisualizer}>
+              Close
+            </button>
+          </div>
         </div>
       ) : error ? (
         <div className="viz-message" role="alert">
