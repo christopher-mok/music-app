@@ -1,5 +1,6 @@
 import { PlayCover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
+import { TunePanel } from '../components/TunePanel';
 import { ColdStartNote, WhyPanel } from '../components/WhyPanel';
 import { artistOf, trackOf } from '../data/catalog';
 import {
@@ -66,6 +67,8 @@ export function Recommendations() {
           </button>
         </div>
       </section>
+
+      <TunePanel />
 
       {latest?.type === 'song' && (
         <section className="panel stack-14">

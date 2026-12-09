@@ -2238,3 +2238,288 @@ button.row-main:focus-visible .play-badge,
     margin-left: 24px;
   }
 }
+
+/* ------------------------------------------------------------- Tune panel */
+
+.tune-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tune-body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 28px;
+  margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+  .tune-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tune-taste {
+  padding: 10px 12px;
+  background: var(--surface);
+  border-radius: 10px;
+}
+
+.tune-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tune-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-areas: 'label label' 'track share';
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+
+.tune-slider.is-dial {
+  grid-template-areas: 'label label' 'track track' 'ends ends';
+}
+
+.tune-label {
+  grid-area: label;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+
+.tune-track {
+  grid-area: track;
+  position: relative;
+}
+
+.tune-track input[type='range'] {
+  width: 100%;
+  margin: 4px 0;
+  accent-color: var(--ink);
+}
+
+.tune-share {
+  grid-area: share;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tune-ends {
+  grid-area: ends;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Suggested position, under the thumb. */
+.tune-ghost {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--ink);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.tune-zero {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.tune-suggest {
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.tune-suggest .actions {
+  margin-top: 10px;
+}
+
+.tune-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tune-preview-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tune-preview-list li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  column-gap: 8px;
+  align-items: baseline;
+}
+
+.tune-preview-list .signal-bar {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
+
+.tune-preview-name {
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+}
+
+.tune-preview-name:hover {
+  text-decoration: underline;
+}
+
+.tune-new {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: white;
+}
+
+/* A bar split into signal shares. */
+.signal-bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+.signal-bar > span {
+  height: 100%;
+  transition: width 0.2s;
+}
+
+.signal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.signal-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.signal-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ------------------------------------------------------ Score waterfall */
+
+.wf-toggle {
+  margin-top: 10px;
+}
+
+.waterfall {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.wf-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wf-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 2fr) minmax(0, 3fr) 56px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.wf-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wf-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wf-row.is-total .wf-label {
+  font-weight: 600;
+}
+
+.wf-track {
+  position: relative;
+  height: 14px;
+}
+
+.wf-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.wf-bar .signal-bar {
+  height: 100%;
+  border-radius: 0;
+}
+
+.wf-bar.is-neg,
+.wf-bar.is-adjust.is-down {
+  background: repeating-linear-gradient(135deg, var(--danger) 0 3px, #e8b5aa 3px 6px);
+}
+
+.wf-bar.is-adjust {
+  background: #7fb89d;
+}
+
+.wf-bar.is-total {
+  background: var(--ink);
+}
+
+.wf-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.wf-row.is-neg .wf-value,
+.wf-row.is-down .wf-value {
+  color: var(--danger);
+}
+
+.wf-foot {
+  margin-top: 10px;
+}

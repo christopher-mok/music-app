@@ -175,9 +175,8 @@ const LIKE: Record<Signal, string> = {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const ordinal = (n: number) => {
-  const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
-  return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`;
+  return `${n}${v >= 11 && v <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 };
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
@@ -227,7 +226,7 @@ function tuningSentences(tuning: Tuning, t: Omit<Taste, 'ratings' | 'tuning'>): 
     out.push(`You're on the default settings: ${mix}.`);
   } else {
     out.push(`Your mix: ${mix}.`);
-    const moved = SIGNALS.filter((s) => Math.abs(now[s] - def[s]) >= 0.05);
+    const moved = SIGNALS.filter((s) => Math.abs(now[s] - def[s]) >= 0.03);
     const off = SIGNALS.filter((s) => now[s] === 0);
     const up = moved.filter((s) => now[s] > def[s]);
     const down = moved.filter((s) => now[s] < def[s] && now[s] > 0);

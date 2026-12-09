@@ -11,11 +11,11 @@ import {
   trackOf,
 } from '../data/catalog';
 import { loadArt } from '../data/art';
-import { loadSaved, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, undoMatchup } from '../data/userApi';
+import { loadSaved, loadTaste, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, saveTuning, undoMatchup } from '../data/userApi';
 import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { rand } from '../lib/util';
-import type { Duel, Elo, Kind, Modal, Playlist, Rec, Scores, Screen } from '../types';
+import { DEFAULT_TUNING, type Duel, type Elo, type Kind, type Modal, type Playlist, type Rec, type Scores, type Screen, type Taste, type Tuning } from '../types';
 import { createStore, useStore } from './store';
 
 /*
@@ -97,6 +97,10 @@ export interface State {
   genre: string;
   prompt: string;
   recs: Rec[];
+  /** Saved recommender settings. While a slider is being dragged, `tuning` is the draft. */
+  tuning: Tuning;
+  /** What the ratings and settings say (null until loaded). */
+  taste: Taste | null;
   /* playlists */
   playlists: Playlist[];
   plCount: number;
@@ -142,6 +146,8 @@ const initial: State = {
   genre: 'Any',
   prompt: '',
   recs: [],
+  tuning: DEFAULT_TUNING,
+  taste: null,
   playlists: [],
   plCount: 0,
 };
@@ -218,6 +224,7 @@ export async function init(attempt = 0): Promise<void> {
       openPl: prefs.playlists[0]?.id ?? '',
       artistId: artistIds[0] ?? '',
     });
+    if (saved.tuning) set({ tuning: saved.tuning });
     syncHistory();
     autosave(!saved.exists);
   } catch (e) {
@@ -738,6 +745,28 @@ export async function runRec() {
     flash('Could not reach the Crate API server.');
   } finally {
     set({ recBusy: false });
+  }
+}
+
+/** Change the draft settings (while a slider moves). Nothing is saved until `commitTuning`. */
+export const draftTuning = (tuning: Tuning) => set({ tuning });
+
+/** Save the settings and refresh the taste summary, which describes them. */
+export function commitTuning(tuning: Tuning = get().tuning) {
+  set({ tuning });
+  saveTuning(tuning);
+  void refreshTaste();
+}
+
+let tasteRequest = 0;
+/** Reload "your taste in words". Later calls win over earlier ones still in flight. */
+export async function refreshTaste() {
+  const n = ++tasteRequest;
+  try {
+    const taste = await loadTaste();
+    if (n === tasteRequest) set({ taste });
+  } catch (e) {
+    console.error(e);
   }
 }
 

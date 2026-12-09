@@ -62,9 +62,75 @@ export interface SeedInfo {
   songCount?: number;
 }
 
+export type Signal = 'listeners' | 'audio' | 'genre' | 'text';
+export const SIGNALS: readonly Signal[] = ['listeners', 'audio', 'genre', 'text'];
+
+/** Recommender settings (server/tuning.ts). Weights are 0-100 and used as shares. */
+export interface Tuning {
+  weights: Record<Signal, number>;
+  /** -0.5 (popular artists boosted) to 0.9 (the most popular loses 90%). */
+  popularity: number;
+}
+
+export const DEFAULT_TUNING: Tuning = { weights: { listeners: 40, audio: 30, genre: 20, text: 10 }, popularity: 0.15 };
+export const POPULARITY_MIN = -0.5;
+export const POPULARITY_MAX = 0.9;
+
+/** One seed artist's part of a score, split by signal. */
+export interface SeedPart {
+  id: string;
+  name: string;
+  via: 'artist' | 'songs' | null;
+  parts: Partial<Record<Signal, number>>;
+  total: number;
+}
+
+/** The whole score as a waterfall (server/recommend.ts `Breakdown`). */
+export interface Breakdown {
+  seeds: SeedPart[];
+  others: { count: number; parts: Partial<Record<Signal, number>>; total: number };
+  negative: SeedPart[];
+  base: number;
+  popularity: number | null;
+  popularityFactor: number;
+  promptFactor: number;
+  score: number;
+  weights: Record<Signal, number>;
+}
+
+/** A candidate in the live tuning preview. */
+export interface PreviewItem {
+  id: string;
+  name: string;
+  genres: string[];
+  score: number;
+  bySignal: Partial<Record<Signal, number>>;
+}
+
+export interface GenreStat {
+  genre: string;
+  n: number;
+  loved: number;
+  disliked: number;
+  mean: number;
+}
+
+/** "Your taste in words" (server/taste.ts). */
+export interface Taste {
+  rated: number;
+  enough: boolean;
+  agreement: Record<Signal, { value: number | null; n: number }>;
+  strongest: Signal | null;
+  suggested: Record<Signal, number> | null;
+  genres: { loved: GenreStat[]; avoided: GenreStat[] };
+  mainstream: { mean: number; n: number; lean: 'mainstream' | 'balanced' | 'underground' } | null;
+  ratings: string[];
+  tuning: string[];
+}
+
 /** Why something was recommended: the rated artists, signals, and seed origins (US5). */
 export interface Why {
-  seeds: Array<{ id: string; name: string; signal: 'listeners' | 'audio' | 'genre' | 'text'; amount: number }>;
+  seeds: Array<{ id: string; name: string; signal: Signal; amount: number }>;
   sharedGenres: string[];
   /** Total of all positive contributions (the candidate's raw score). */
   total: number;
@@ -72,6 +138,8 @@ export interface Why {
   matched: string[];
   /** For each seed: where it came from (direct artist rating vs. average over songs). */
   seedsOrigin: Record<string, SeedInfo>;
+  /** Every part of the score. Missing on recommendations saved before it existed. */
+  breakdown?: Breakdown;
 }
 
 export type Rec =
