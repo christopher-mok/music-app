@@ -9,7 +9,10 @@
  *    rank, then weighted by SIGNAL_WEIGHT and the seed's weight.
  * 3. Every candidate keeps the contributions that make up its score; the
  *    explanation is built from its largest ones, so it says what actually
- *    ranked it.
+ *    ranked it, and `Breakdown` lists all of them.
+ *
+ * The signal weights and the popularity penalty are the user's own settings
+ * (`Tuning`, see tuning.ts); the defaults reproduce the original fixed ones.
  *
  * The data comes in through `SimSource`, so tests can use a small fake
  * catalogue. `recommendRoutes` serves it as GET /api/recommendations.
@@ -17,13 +20,16 @@
 import { type Request, type Response, Router } from 'express';
 import type { UserState, UserStore } from './userStore';
 import { currentUser } from './userRoutes';
+import { DEFAULT_TUNING, SIGNALS, type Signal, type Tuning, shares, tuningFromQuery } from './tuning';
 
-export type Signal = 'listeners' | 'audio' | 'genre' | 'text';
+export type { Signal, Tuning };
 
 /** What the recommender reads from the catalogue. */
 export interface SimSource {
   /** Catalogue artists most similar to `mbid` under one signal, best first. */
   similar(mbid: string, signal: Signal, limit: number): { mbid: string; score: number }[];
+  /** Raw similarity of two artists under each signal (null where unknown). Only compare within one signal. */
+  pairScores(a: string, b: string): Record<Signal, number | null>;
   /** Genres two artists share, for explanations. */
   sharedGenres(a: string, b: string): string[];
   /** Null for unknown artists. `popularity` is a percentile from 0 to 1. */
@@ -49,6 +55,39 @@ export interface Why {
   matched: string[];
   /** For each seed: where it came from and how many rated songs contributed. */
   seedsOrigin: Record<string, { via: 'artist' | 'songs'; songCount?: number }>;
+  /** Every part of the score, from the seeds to the final number. */
+  breakdown: Breakdown;
+}
+
+/** One seed artist's part of a candidate's score, split by signal. */
+export interface SeedPart {
+  id: string;
+  name: string;
+  via: 'artist' | 'songs' | null;
+  parts: Partial<Record<Signal, number>>;
+  total: number;
+}
+
+/**
+ * The whole score of a candidate, as a waterfall:
+ * sum(seeds) + others.total + sum(negative) = base;
+ * base * popularityFactor * promptFactor = score.
+ */
+export interface Breakdown {
+  /** The largest pulls from liked artists, best first (at most BREAKDOWN_SEEDS). */
+  seeds: SeedPart[];
+  /** The remaining liked artists, folded together. */
+  others: { count: number; parts: Partial<Record<Signal, number>>; total: number };
+  /** Pushes away from disliked artists (totals are negative). */
+  negative: SeedPart[];
+  base: number;
+  /** The candidate's popularity percentile, 0-1, or null when unknown. */
+  popularity: number | null;
+  popularityFactor: number;
+  promptFactor: number;
+  score: number;
+  /** The signal shares the score was computed with. */
+  weights: Record<Signal, number>;
 }
 
 /** Seed info with origin tracking for transparent UI explanations. */
@@ -87,6 +126,11 @@ export interface Candidate {
   contributions: Contribution[];
   /** Prompt words this artist matched. */
   matched: string[];
+  /** Sum of contributions, before the popularity and prompt factors. */
+  base: number;
+  popularity: number | null;
+  popularityFactor: number;
+  promptFactor: number;
 }
 
 export interface Options {
@@ -94,6 +138,8 @@ export interface Options {
   prompt?: string;
   /** Track ids not to return, e.g. the last pick. */
   exclude?: string[];
+  /** Signal weights and popularity penalty. Defaults to the user's saved settings, then DEFAULT_TUNING. */
+  tuning?: Tuning;
   /** For tests. Defaults to Math.random. */
   random?: () => number;
 }
@@ -106,16 +152,14 @@ export interface Result {
 
 /* ------------------------------------------------------------------ tuning */
 
-export const SIGNAL_WEIGHT: Record<Signal, number> = { listeners: 0.4, audio: 0.3, genre: 0.2, text: 0.1 };
-const SIGNALS = Object.keys(SIGNAL_WEIGHT) as Signal[];
+/** The default share of each signal (0.4, 0.3, 0.2, 0.1). Users can change theirs. */
+export const SIGNAL_WEIGHT: Record<Signal, number> = shares(DEFAULT_TUNING.weights);
 /** Neighbours fetched per seed and signal. */
 const NEIGHBOURS = 30;
 const MAX_POSITIVE_SEEDS = 15;
 const MAX_NEGATIVE_SEEDS = 5;
 /** Below this many liked seeds, recommendations are popular picks instead. */
 export const MIN_LIKED_SEEDS = 3;
-/** The most popular artist loses this share of its score, so famous names do not crowd everything out. */
-const POPULARITY_PENALTY = 0.15;
 /** A candidate matching every prompt word gets this much extra (as a share of its score). */
 const PROMPT_BOOST = 0.5;
 /** Song picks are drawn from this many top candidates. */
@@ -124,6 +168,8 @@ const SONG_POOL = 10;
 const PLAYLIST_POOL = 20;
 export const PLAYLIST_LENGTH = 8;
 const PER_ARTIST = 2;
+/** Seeds shown one by one in a breakdown; the rest are folded into "others". */
+export const BREAKDOWN_SEEDS = 6;
 
 /* ------------------------------------------------------------------- seeds */
 
@@ -144,6 +190,14 @@ export function seedsOf(state: UserState, src: SimSource): Map<string, number> {
  * (`via: 'songs', songCount`). Used by `whyOf` for transparent explanations.
  */
 export function seedSourceOf(state: UserState, src: SimSource): SeedSource {
+  const sorted = [...allSeedsOf(state, src)].filter(([, info]) => info.weight !== 0).sort((x, y) => Math.abs(y[1].weight) - Math.abs(x[1].weight));
+  const pos = sorted.filter(([, info]) => info.weight > 0).slice(0, MAX_POSITIVE_SEEDS);
+  const neg = sorted.filter(([, info]) => info.weight < 0).slice(0, MAX_NEGATIVE_SEEDS);
+  return new Map([...pos, ...neg]);
+}
+
+/** Every rated artist with its weight and origin, uncapped (seedSourceOf keeps the strongest). */
+export function allSeedsOf(state: UserState, src: SimSource): SeedSource {
   const fromSongs = new Map<string, number[]>();
   for (const [trackId, elo] of Object.entries(state.songElo)) {
     const a = src.artistOfTrack(trackId);
@@ -157,11 +211,7 @@ export function seedSourceOf(state: UserState, src: SimSource): SeedSource {
   for (const [a, elo] of Object.entries(state.artistElo)) {
     all.set(a, { weight: weightOf(elo), via: 'artist' });
   }
-
-  const sorted = [...all.entries()].filter(([, info]) => info.weight !== 0).sort((x, y) => Math.abs(y[1].weight) - Math.abs(x[1].weight));
-  const pos = sorted.filter(([, info]) => info.weight > 0).slice(0, MAX_POSITIVE_SEEDS);
-  const neg = sorted.filter(([, info]) => info.weight < 0).slice(0, MAX_NEGATIVE_SEEDS);
-  return new Map([...pos, ...neg]);
+  return all;
 }
 
 /* ---------------------------------------------------------------- ranking */
@@ -191,13 +241,16 @@ function promptMatches(a: { name: string; genres: string[] }, toks: string[]): s
 
 /** Every candidate artist with a positive score, best first. Seed artists are never candidates. */
 export function rank(seeds: Map<string, number>, src: SimSource, opts: Options = {}): Candidate[] {
+  const tuning = opts.tuning ?? DEFAULT_TUNING;
+  const share = shares(tuning.weights);
   const contribs = new Map<string, Contribution[]>();
   for (const [seed, weight] of seeds) {
     for (const signal of SIGNALS) {
+      if (share[signal] === 0) continue;
       const list = src.similar(seed, signal, NEIGHBOURS);
       list.forEach((n, r) => {
         if (seeds.has(n.mbid)) return;
-        const amount = weight * SIGNAL_WEIGHT[signal] * (1 - r / NEIGHBOURS);
+        const amount = weight * share[signal] * (1 - r / NEIGHBOURS);
         contribs.set(n.mbid, [...(contribs.get(n.mbid) ?? []), { seed, signal, amount }]);
       });
     }
@@ -210,13 +263,14 @@ export function rank(seeds: Map<string, number>, src: SimSource, opts: Options =
     const a = src.artist(mbid);
     if (!a) continue;
     if (genre && !a.genres.some((g) => g.toLowerCase() === genre)) continue;
-    let score = contributions.reduce((s, c) => s + c.amount, 0);
-    if (score <= 0) continue;
-    score *= 1 - POPULARITY_PENALTY * (a.popularity ?? 0);
+    const base = contributions.reduce((s, c) => s + c.amount, 0);
+    if (base <= 0) continue;
+    const popularityFactor = 1 - tuning.popularity * (a.popularity ?? 0);
     const matched = toks.length ? promptMatches(a, toks) : [];
-    score *= 1 + (PROMPT_BOOST * matched.length) / Math.max(1, toks.length);
+    const promptFactor = 1 + (PROMPT_BOOST * matched.length) / Math.max(1, toks.length);
+    const score = base * popularityFactor * promptFactor;
     contributions.sort((x, y) => y.amount - x.amount);
-    out.push({ mbid, score, contributions, matched });
+    out.push({ mbid, score, contributions, matched, base, popularity: a.popularity, popularityFactor, promptFactor });
   }
   return out.sort((x, y) => y.score - x.score);
 }
@@ -239,7 +293,7 @@ function phrase(signal: Signal, seed: string, cand: string): string {
  * contributions, plus the total raw score, matched prompt words, and
  * each seed's origin (direct artist rating vs. average over songs).
  */
-export function whyOf(c: Candidate, src: SimSource): Why {
+export function whyOf(c: Candidate, src: SimSource, tuning: Tuning = DEFAULT_TUNING, seedSrc?: SeedSource): Why {
   const top = c.contributions.filter((x) => x.amount > 0).slice(0, 2);
   const total = c.contributions.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
   return {
@@ -248,12 +302,47 @@ export function whyOf(c: Candidate, src: SimSource): Why {
     total,
     matched: c.matched,
     seedsOrigin: {},
+    breakdown: breakdownOf(c, src, tuning, seedSrc),
+  };
+}
+
+/** Every contribution to a candidate's score, grouped by seed, plus the factors applied after. */
+export function breakdownOf(c: Candidate, src: SimSource, tuning: Tuning = DEFAULT_TUNING, seedSrc?: SeedSource): Breakdown {
+  const bySeed = new Map<string, SeedPart>();
+  for (const x of c.contributions) {
+    let p = bySeed.get(x.seed);
+    if (!p) {
+      p = { id: x.seed, name: name(src, x.seed), via: seedSrc?.get(x.seed)?.via ?? null, parts: {}, total: 0 };
+      bySeed.set(x.seed, p);
+    }
+    p.parts[x.signal] = (p.parts[x.signal] ?? 0) + x.amount;
+    p.total += x.amount;
+  }
+  const all = [...bySeed.values()];
+  const pos = all.filter((p) => p.total > 0).sort((x, y) => y.total - x.total);
+  const negative = all.filter((p) => p.total < 0).sort((x, y) => x.total - y.total);
+  const rest = pos.slice(BREAKDOWN_SEEDS);
+  const others = { count: rest.length, parts: {} as Partial<Record<Signal, number>>, total: 0 };
+  for (const p of rest) {
+    for (const [k, v] of Object.entries(p.parts) as [Signal, number][]) others.parts[k] = (others.parts[k] ?? 0) + v;
+    others.total += p.total;
+  }
+  return {
+    seeds: pos.slice(0, BREAKDOWN_SEEDS),
+    others,
+    negative,
+    base: c.base,
+    popularity: c.popularity,
+    popularityFactor: c.popularityFactor,
+    promptFactor: c.promptFactor,
+    score: c.score,
+    weights: shares(tuning.weights),
   };
 }
 
 /** Augments `why` with seed origin info from `seedSrc`. */
-export function whyOfWithSeedSrc(c: Candidate, src: SimSource, seedSrc: SeedSource): Why {
-  const base = whyOf(c, src);
+export function whyOfWithSeedSrc(c: Candidate, src: SimSource, seedSrc: SeedSource, tuning: Tuning = DEFAULT_TUNING): Why {
+  const base = whyOf(c, src, tuning, seedSrc);
   const origins: Record<string, { via: 'artist' | 'songs'; songCount?: number }> = {};
   for (const s of base.seeds) {
     const info = seedSrc.get(s.id);
@@ -305,24 +394,52 @@ function popularSong(src: SimSource, genre: string | null, skip: Set<string>, ra
 }
 
 function setup(state: UserState, src: SimSource, opts: Options) {
+  const tuning = opts.tuning ?? state.tuning ?? DEFAULT_TUNING;
   const seedSrc = seedSourceOf(state, src);
   const seeds = new Map([...seedSrc].map(([id, info]) => [id, info.weight]));
   const liked = [...seeds.values()].filter((w) => w > 0).length;
   const few = liked < MIN_LIKED_SEEDS;
   const skip = new Set([...Object.keys(state.songElo), ...(opts.exclude ?? [])]);
-  const cands = few ? [] : rank(seeds, src, opts).filter((c) => freshTracks(c, src, skip).length);
-  return { few, skip, cands, genre: opts.genre?.toLowerCase() || null, random: opts.random ?? Math.random, seedSrc };
+  const cands = few ? [] : rank(seeds, src, { ...opts, tuning }).filter((c) => freshTracks(c, src, skip).length);
+  return { few, skip, cands, genre: opts.genre?.toLowerCase() || null, random: opts.random ?? Math.random, seedSrc, tuning };
+}
+
+/** A candidate as the live preview shows it. */
+export interface PreviewItem {
+  id: string;
+  name: string;
+  genres: string[];
+  score: number;
+  /** How much of the candidate's positive score each signal gave. */
+  bySignal: Partial<Record<Signal, number>>;
+}
+
+/**
+ * The top candidates under draft settings, with no random draw, so the
+ * preview stays still while a slider moves. Empty on a cold start.
+ */
+export function previewTop(state: UserState, src: SimSource, tuning: Tuning, n = 5): { coldStart: boolean; top: PreviewItem[] } {
+  const { few, cands } = setup(state, src, { tuning });
+  return {
+    coldStart: few,
+    top: cands.slice(0, n).map((c) => {
+      const bySignal: Partial<Record<Signal, number>> = {};
+      for (const x of c.contributions) if (x.amount > 0) bySignal[x.signal] = (bySignal[x.signal] ?? 0) + x.amount;
+      const a = src.artist(c.mbid);
+      return { id: c.mbid, name: a?.name ?? c.mbid, genres: a?.genres.slice(0, 2) ?? [], score: c.score, bySignal };
+    }),
+  };
 }
 
 /** One song from a weighted draw among the top candidates. Null if nothing is playable. */
 export function recommendSong(state: UserState, src: SimSource, opts: Options = {}): Result | null {
-  const { few, skip, cands, genre, random, seedSrc } = setup(state, src, opts);
+  const { few, skip, cands, genre, random, seedSrc, tuning } = setup(state, src, opts);
   if (!cands.length) return popularSong(src, genre, skip, random, few);
 
   const pool = cands.slice(0, SONG_POOL);
   const c = pool[weightedIndex(pool.map((p) => p.score), random)];
   const tracks = freshTracks(c, src, skip);
-  const why = whyOfWithSeedSrc(c, src, seedSrc);
+  const why = whyOfWithSeedSrc(c, src, seedSrc, tuning);
   return {
     rec: { type: 'song', id: tracks[Math.floor(random() * tracks.length)], reason: reasonOf(c, why, src), why },
     coldStart: false,
@@ -334,7 +451,7 @@ export function recommendSong(state: UserState, src: SimSource, opts: Options = 
  * drawn by weight from the top candidates, so lower ones get in sometimes.
  */
 export function recommendPlaylist(state: UserState, src: SimSource, opts: Options = {}): Result | null {
-  const { few, skip, cands, genre, random, seedSrc } = setup(state, src, opts);
+  const { few, skip, cands, genre, random, seedSrc, tuning } = setup(state, src, opts);
   const prompt = (opts.prompt ?? '').trim();
 
   if (!cands.length) {
@@ -375,7 +492,7 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
   // Build per-track explanations: { trackId: Why }.
   const whys: Record<string, Why> = {};
   for (const [mbid, trackIds] of mbidToTracks) {
-    const why = whyOfWithSeedSrc(order.find((c) => c.mbid === mbid)!, src, seedSrc);
+    const why = whyOfWithSeedSrc(order.find((c) => c.mbid === mbid)!, src, seedSrc, tuning);
     for (const tid of trackIds) {
       whys[tid] = why;
     }
@@ -389,7 +506,7 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
       ids,
       prompt,
       saved: false,
-      why: whyOfWithSeedSrc(top, src, seedSrc),
+      why: whyOfWithSeedSrc(top, src, seedSrc, tuning),
       whys,
     },
     coldStart: false,
@@ -399,12 +516,26 @@ export function recommendPlaylist(state: UserState, src: SimSource, opts: Option
 /* ------------------------------------------------------------------- route */
 
 /**
+ * GET /preview ?listeners=&audio=&genre=&text=&popularity=
+ * Responds with { coldStart, top }: the top 5 artists under those draft
+ * settings, for the live preview while the user tunes.
+ *
  * GET / ?mode=song|playlist&genre=&prompt=&exclude=
  * Responds with { rec, coldStart, artists, tracks }: the tracks and artists
  * the rec refers to come along, as in the other catalogue routes.
  */
 export function recommendRoutes(store: UserStore, src: SimSource, bundle: (trackIds: string[]) => object): Router {
   const router = Router();
+  router.get('/preview', (req: Request, res: Response) => {
+    try {
+      const tuning = tuningFromQuery(req.query as Record<string, unknown>);
+      if (typeof tuning === 'string') return res.status(400).json({ error: tuning });
+      res.json(previewTop(store.getState(currentUser(req)), src, tuning));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'internal error' });
+    }
+  });
   router.get('/', (req: Request, res: Response) => {
     try {
       const mode = req.query.mode;

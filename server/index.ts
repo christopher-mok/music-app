@@ -16,6 +16,7 @@ import { ArtService } from './art';
 import { type Catalogue, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
 import { type SimSource, rank, recommendRoutes } from './recommend';
+import { tasteRoutes } from './taste';
 
 /* Not PORT: dev tools often set that for the web server. Keep in sync with vite.config.ts. */
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -216,6 +217,7 @@ app.use('/api/me', userRoutes(users, catalogue));
 const sim: SimSource = {
   similar: (mbid, signal, limit) => md.similarArtists(mbid, signal, limit),
   sharedGenres: (a, b) => md.similarityBetween(a, b)?.shared_genres ?? [],
+  pairScores: (a, b) => md.similarityBetween(a, b)?.scores ?? { listeners: null, audio: null, genre: null, text: null },
   artist: (mbid) => {
     const a = md.getArtist(mbid);
     return a?.in_catalog ? { name: a.name, genres: a.genres.map((g) => g.genre), popularity: a.popularity_percentile } : null;
@@ -265,6 +267,8 @@ const tracksBundle = (ids: string[]) =>
   bundle(rows(`SELECT ${TRACK_COLS} FROM tracks t WHERE t.id IN (${ids.map(() => '?').join(',')})`, ...ids.map(Number)));
 
 app.use('/api/recommendations', recommendRoutes(users, sim, tracksBundle));
+/* "Your taste in words": see taste.ts. */
+app.use('/api/taste', tasteRoutes(users, sim));
 
 /** Every image link already known, for the client to load at startup. */
 app.get('/api/art', route((_req, res) => {

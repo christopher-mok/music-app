@@ -11,6 +11,9 @@ import {
   type Signal,
   type SimSource,
   PLAYLIST_LENGTH,
+  SIGNAL_WEIGHT,
+  breakdownOf,
+  previewTop,
   rank,
   recommendPlaylist,
   recommendRoutes,
@@ -21,6 +24,7 @@ import {
   whyOfWithSeedSrc,
 } from './recommend';
 import { type UserState, UserStore } from './userStore';
+import { DEFAULT_TUNING, type Tuning } from './tuning';
 
 /* ------------------------------------------------------------ fake data */
 
@@ -60,6 +64,13 @@ const fake: SimSource = {
     signal === 'audio' && NO_AUDIO.has(mbid)
       ? []
       : (NEAR[mbid] ?? []).slice(0, limit).map((m, i) => ({ mbid: m, score: 1 - i / 10 })),
+  pairScores: (a, b) => {
+    const i = (NEAR[a] ?? []).indexOf(b);
+    const j = (NEAR[b] ?? []).indexOf(a);
+    const v = i >= 0 ? 1 - i / 10 : j >= 0 ? 1 - j / 10 : 0;
+    const audio = NO_AUDIO.has(a) || NO_AUDIO.has(b) ? null : v;
+    return { listeners: v, audio, genre: v, text: v };
+  },
   sharedGenres: (a, b) => ARTISTS[a].genres.filter((g) => ARTISTS[b].genres.includes(g)),
   artist: (mbid) => ARTISTS[mbid] ?? null,
   playableTracks: (mbid) => (ARTISTS[mbid] ? tracksOf(mbid) : []),
@@ -76,7 +87,7 @@ const LOVED = 1900;
 const HATED = 1100;
 
 function user(artistElo: Record<string, number> = {}, songElo: Record<string, number> = {}): UserState {
-  return { exists: true, songElo, artistElo, songScores: {}, artistScores: {}, comps: 0, playlists: [] };
+  return { exists: true, songElo, artistElo, songScores: {}, artistScores: {}, comps: 0, playlists: [], tuning: DEFAULT_TUNING };
 }
 
 const loved = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, LOVED]));
@@ -325,6 +336,97 @@ describe('recommendPlaylist', () => {
   });
 });
 
+const tune = (weights: Partial<Tuning['weights']>, popularity = DEFAULT_TUNING.popularity): Tuning => ({
+  weights: { listeners: 0, audio: 0, genre: 0, text: 0, ...weights },
+  popularity,
+});
+
+describe('tuning', () => {
+  const seeds = () => seedsOf(user(loved('rock1', 'rock2', 'rock3')), fake);
+
+  test('the defaults are the original fixed weights', () => {
+    assert.deepEqual(SIGNAL_WEIGHT, { listeners: 0.4, audio: 0.3, genre: 0.2, text: 0.1 });
+    assert.deepEqual(rank(seeds(), fake), rank(seeds(), fake, { tuning: DEFAULT_TUNING }));
+  });
+
+  test('only the shares of the weights matter', () => {
+    const a = rank(seeds(), fake, { tuning: tune({ listeners: 40, audio: 30, genre: 20, text: 10 }) });
+    const b = rank(seeds(), fake, { tuning: tune({ listeners: 4, audio: 3, genre: 2, text: 1 }) });
+    assert.deepEqual(a.map((c) => [c.mbid, c.score.toFixed(9)]), b.map((c) => [c.mbid, c.score.toFixed(9)]));
+  });
+
+  test('a weight of 0 switches that signal off', () => {
+    for (const c of rank(seeds(), fake, { tuning: tune({ audio: 50, genre: 50 }) })) {
+      assert.ok(c.contributions.every((x) => x.signal === 'audio' || x.signal === 'genre'), c.mbid);
+    }
+  });
+
+  test('all weights at 0 fall back to the defaults', () => {
+    assert.deepEqual(rank(seeds(), fake, { tuning: tune({}) }), rank(seeds(), fake));
+  });
+
+  test('the popularity dial pushes popular artists down, or up below 0', () => {
+    // pop1 likes rock4 (popularity 0.1); seed it so pop2 (0.9) is a candidate next to rock4.
+    const s = new Map([['pop1', 1]]);
+    const ratio = (p: number) => {
+      const c = rank(s, fake, { tuning: { ...DEFAULT_TUNING, popularity: p } });
+      return c.find((x) => x.mbid === 'pop2')!.score / c.find((x) => x.mbid === 'rock4')!.score;
+    };
+    assert.ok(ratio(0.9) < ratio(0) && ratio(0) < ratio(-0.5), `${ratio(0.9)} < ${ratio(0)} < ${ratio(-0.5)}`);
+  });
+
+  test('the user\'s saved settings drive recommendSong', () => {
+    const state = { ...user(loved('rock1', 'rock2', 'rock3')), tuning: tune({ text: 100 }) };
+    const r = recommendSong(state, fake, { random: seeded() })!;
+    if (r.rec.type !== 'song') assert.fail('expected a song');
+    assert.deepEqual(r.rec.why!.breakdown.weights, { listeners: 0, audio: 0, genre: 0, text: 1 });
+    assert.ok(r.rec.why!.seeds.every((x) => x.signal === 'text'));
+  });
+
+  test('the preview lists the top candidates without randomness', () => {
+    const state = user(loved('rock1', 'rock2', 'rock3'));
+    const a = previewTop(state, fake, DEFAULT_TUNING);
+    assert.equal(a.coldStart, false);
+    assert.equal(a.top[0].id, 'rock4');
+    assert.ok(a.top.length <= 5);
+    assert.deepEqual(previewTop(state, fake, DEFAULT_TUNING), a);
+    assert.equal(previewTop(user(), fake, DEFAULT_TUNING).coldStart, true);
+  });
+});
+
+describe('breakdown', () => {
+  test('the waterfall adds up to the final score', () => {
+    const seeds = new Map([['rock1', 1], ['rock2', 0.6], ['rock3', 0.3], ['pop1', -0.8]]);
+    for (const c of rank(seeds, fake, { prompt: 'shoegaze' })) {
+      const b = breakdownOf(c, fake);
+      const sum = b.seeds.reduce((t, p) => t + p.total, 0) + b.others.total + b.negative.reduce((t, p) => t + p.total, 0);
+      assert.ok(Math.abs(sum - b.base) < 1e-9, `${c.mbid}: ${sum} vs ${b.base}`);
+      assert.ok(Math.abs(b.base * b.popularityFactor * b.promptFactor - b.score) < 1e-9);
+      for (const p of b.seeds) {
+        const parts = Object.values(p.parts).reduce((t, v) => t + v, 0);
+        assert.ok(Math.abs(parts - p.total) < 1e-9);
+      }
+    }
+  });
+
+  test('a disliked artist shows up as a negative step', () => {
+    const c = rank(new Map([['rock1', 1], ['pop1', -0.5]]), fake).find((x) => x.mbid === 'rock4')!;
+    const b = breakdownOf(c, fake);
+    assert.deepEqual(b.negative.map((p) => p.id), ['pop1']);
+    assert.ok(b.negative[0].total < 0);
+  });
+
+  test('seeds past the first six are folded into others', () => {
+    const many = new Map(['rock1', 'rock2', 'rock3', 'jazz1', 'jazz2', 'jazz3', 'pop1'].map((id) => [id, 1]));
+    for (const c of rank(many, fake)) {
+      const b = breakdownOf(c, fake);
+      assert.ok(b.seeds.length <= 6);
+      const positive = c.contributions.filter((x) => x.amount > 0);
+      assert.equal(b.seeds.length + b.others.count, new Set(positive.map((x) => x.seed)).size);
+    }
+  });
+});
+
 describe('GET /api/recommendations', () => {
   let store: UserStore;
   let server: Server;
@@ -349,6 +451,16 @@ describe('GET /api/recommendations', () => {
   test('rejects an unknown mode', async () => {
     const res = await fetch(`${base}?mode=album`);
     assert.equal(res.status, 400);
+  });
+
+  test('preview validates and uses the draft settings', async () => {
+    store.replaceRatings('local', 'artists', loved('rock1', 'rock2', 'rock3'));
+    assert.equal((await fetch(`${base}/preview?listeners=40&audio=30&genre=20&text=500&popularity=0`)).status, 400);
+    assert.equal((await fetch(`${base}/preview?listeners=40&audio=30`)).status, 400);
+    const res = await fetch(`${base}/preview?listeners=40&audio=30&genre=20&text=10&popularity=0.15`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { coldStart: boolean; top: { id: string }[] };
+    assert.equal(body.top[0].id, 'rock4');
   });
 
   test("uses the saved ratings and sends the rec's tracks along", async () => {

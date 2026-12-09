@@ -8,6 +8,7 @@
  * later only changes where that id comes from, not this schema.
  */
 import { DatabaseSync } from 'node:sqlite';
+import { DEFAULT_TUNING, SIGNALS, type Tuning } from './tuning';
 
 export type Kind = 'songs' | 'artists';
 export const KINDS: readonly Kind[] = ['songs', 'artists'];
@@ -37,6 +38,8 @@ export interface UserState {
   /** Number of head-to-head matchups the user has answered. */
   comps: number;
   playlists: Playlist[];
+  /** Recommender settings (see tuning.ts); the defaults until the user changes them. */
+  tuning: Tuning;
 }
 
 const SCHEMA = `
@@ -85,6 +88,15 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
   track_id    TEXT NOT NULL,
   PRIMARY KEY (user_id, playlist_id, position),
   FOREIGN KEY (user_id, playlist_id) REFERENCES playlists (user_id, id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS rec_settings (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id),
+  listeners  REAL NOT NULL,
+  audio      REAL NOT NULL,
+  genre      REAL NOT NULL,
+  text       REAL NOT NULL,
+  popularity REAL NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `;
 
@@ -150,7 +162,33 @@ export class UserStore {
     }
     const playlists = pls.map((p) => ({ id: p.id, name: p.name, desc: p.descr, color: p.color, ids: byPl.get(p.id) ?? [] }));
 
-    return { exists, songElo, artistElo, songScores, artistScores, comps: n, playlists };
+    return { exists, songElo, artistElo, songScores, artistScores, comps: n, playlists, tuning: this.getTuning(userId) };
+  }
+
+  /** The user's recommender settings, or the defaults if none are saved. */
+  getTuning(userId: string): Tuning {
+    const row = this.db
+      .prepare('SELECT listeners, audio, genre, text, popularity FROM rec_settings WHERE user_id = ?')
+      .get(userId) as Record<string, number> | undefined;
+    if (!row) return { weights: { ...DEFAULT_TUNING.weights }, popularity: DEFAULT_TUNING.popularity };
+    return {
+      weights: { listeners: row.listeners, audio: row.audio, genre: row.genre, text: row.text },
+      popularity: row.popularity,
+    };
+  }
+
+  /** Save the user's recommender settings, replacing any earlier ones. */
+  setTuning(userId: string, t: Tuning) {
+    this.tx(() => {
+      this.ensureUser(userId);
+      this.db
+        .prepare(
+          `INSERT INTO rec_settings (user_id, ${SIGNALS.join(', ')}, popularity) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (user_id) DO UPDATE SET listeners = excluded.listeners, audio = excluded.audio,
+             genre = excluded.genre, text = excluded.text, popularity = excluded.popularity, updated_at = CURRENT_TIMESTAMP`,
+        )
+        .run(userId, ...SIGNALS.map((k) => t.weights[k]), t.popularity);
+    });
   }
 
   /** Replace one kind's whole rating table (ratings are small, and undo can remove entries). */
@@ -222,7 +260,7 @@ export class UserStore {
   /** Forget everything saved for a user (used by "reset" and tests). */
   reset(userId: string) {
     this.tx(() => {
-      for (const t of ['playlist_tracks', 'playlists', 'matchups', 'scores', 'ratings']) {
+      for (const t of ['rec_settings', 'playlist_tracks', 'playlists', 'matchups', 'scores', 'ratings']) {
         this.db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
       }
       this.db.prepare('DELETE FROM users WHERE id = ?').run(userId);

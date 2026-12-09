@@ -9,6 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import express from 'express';
 import { type Catalogue, LIMITS, userRoutes } from './userRoutes';
 import { UserStore } from './userStore';
+import { DEFAULT_TUNING } from './tuning';
 
 const TRACKS = new Set(['1', '2', '3', '4']);
 const ARTISTS = new Set(['a', 'b', 'c']);
@@ -47,7 +48,7 @@ async function call(method: string, path: string, body?: unknown) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-const EMPTY = { exists: false, songElo: {}, artistElo: {}, songScores: {}, artistScores: {}, comps: 0, playlists: [] };
+const EMPTY = { exists: false, songElo: {}, artistElo: {}, songScores: {}, artistScores: {}, comps: 0, playlists: [], tuning: DEFAULT_TUNING };
 
 const playlist = (over: Record<string, unknown> = {}) => ({
   id: 'u1', name: 'Mine', desc: 'Made by you', color: '#35607E', ids: ['1', '2'], ...over,
@@ -230,6 +231,37 @@ describe('playlists', () => {
 
   test('rejects duplicate playlist ids', async () => {
     assert.equal((await call('PUT', '/playlists', { playlists: [playlist(), playlist()] })).status, 400);
+  });
+});
+
+describe('recommender settings', () => {
+  const custom = { weights: { listeners: 10, audio: 70, genre: 20, text: 0 }, popularity: -0.25 };
+
+  test('are saved and come back with the rest', async () => {
+    assert.equal((await call('PUT', '/tuning', custom)).status, 204);
+    assert.deepEqual((await call('GET', '')).body.tuning, custom);
+    const again = { weights: { listeners: 25, audio: 25, genre: 25, text: 25 }, popularity: 0.9 };
+    assert.equal((await call('PUT', '/tuning', again)).status, 204);
+    assert.deepEqual((await call('GET', '')).body.tuning, again);
+  });
+
+  for (const [what, body] of [
+    ['a missing weight', { weights: { listeners: 10, audio: 10, genre: 10 }, popularity: 0 }],
+    ['a weight above 100', { weights: { listeners: 101, audio: 0, genre: 0, text: 0 }, popularity: 0 }],
+    ['a negative weight', { weights: { listeners: -1, audio: 0, genre: 0, text: 0 }, popularity: 0 }],
+    ['popularity out of range', { ...{ weights: { listeners: 1, audio: 1, genre: 1, text: 1 } }, popularity: 2 }],
+    ['a string', { weights: { listeners: '10', audio: 0, genre: 0, text: 0 }, popularity: 0 }],
+  ] as const) {
+    test(`rejects ${what}`, async () => {
+      assert.equal((await call('PUT', '/tuning', body)).status, 400);
+      assert.deepEqual((await call('GET', '')).body.tuning, DEFAULT_TUNING);
+    });
+  }
+
+  test('reset brings back the defaults', async () => {
+    await call('PUT', '/tuning', custom);
+    await call('DELETE', '');
+    assert.deepEqual((await call('GET', '')).body.tuning, DEFAULT_TUNING);
   });
 });
 

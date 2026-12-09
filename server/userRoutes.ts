@@ -3,6 +3,7 @@
  * playlists. Input is validated here; storage lives in userStore.ts.
  */
 import express, { type Request, type Response, Router } from 'express';
+import { parseTuning } from './tuning';
 import { KINDS, type Elo, type Kind, type Playlist, SCORE_MAX, SCORE_MIN, UserStore } from './userStore';
 
 /** Checks that catalogue ids exist. Returns the ids that do NOT. */
@@ -155,6 +156,14 @@ export function userRoutes(store: UserStore, cat: Catalogue): Router {
   /** Replace every playlist, in order: body { playlists: Playlist[] }. */
   r.put('/playlists', route((req, res) => {
     store.replacePlaylists(currentUser(req), parsePlaylists(cat, req.body));
+    res.status(204).end();
+  }));
+
+  /** Save the recommender settings: body { weights: { listeners, audio, genre, text }, popularity }. */
+  r.put('/tuning', route((req, res) => {
+    const t = parseTuning(req.body);
+    if (typeof t === 'string') return fail(t);
+    store.setTuning(currentUser(req), t);
     res.status(204).end();
   }));
 
