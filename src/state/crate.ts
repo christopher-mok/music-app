@@ -12,7 +12,7 @@ import {
 } from '../data/catalog';
 import { loadArt } from '../data/art';
 import { loadSaved, loadTaste, onSaveError, saveMatchup, savePlaylists, saveRatings, saveScore, saveTuning, undoMatchup } from '../data/userApi';
-import { type Bucket, type Placement, applyResult, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
+import { type Bucket, type Placement, applyResult, eloForScore, opponent, pickPair, place, placed, settleHere, startPlacement, stepPlacement } from '../lib/elo';
 import { PreviewSource, type AudioSource } from '../lib/player';
 import { rand } from '../lib/util';
 import { DEFAULT_TUNING, type Duel, type Elo, type Kind, type Modal, type Playlist, type Rec, type Scores, type Screen, type Taste, type Tuning } from '../types';
@@ -659,6 +659,20 @@ export function skipDuel() {
   // No matchup is saved for a skip, so there is nothing for undo to take back.
   if (s.focus) set({ ...finish(s, m, settleHere(s.focus)), undo: null });
   else set({ duel: pickPair(s[eloKey(m.kind)], s.duel ? rand([s.duel.a, s.duel.b]) : null) });
+}
+
+/**
+ * Set an item's ranking score (the 0-10 number from matchups) by hand. It is
+ * stored as the Elo that shows that score, possibly in another bucket, so
+ * it is saved like any rating and later matchups keep adjusting it.
+ */
+export function setRankScore(kind: Kind, id: string, value: number) {
+  if (!Number.isFinite(value)) return;
+  const key = eloKey(kind);
+  const elo = get()[key];
+  const next = eloForScore(value);
+  if (elo[id] === next) return;
+  set({ [key]: { ...elo, [id]: next }, hl: { kind, id }, undo: null } as Partial<State>);
 }
 
 /* -------------------------------------------------------------- 0-10 scores */

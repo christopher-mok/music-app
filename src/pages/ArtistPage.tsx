@@ -1,4 +1,5 @@
 import { PlayAvatar } from '../components/Cover';
+import { RankScoreEditor } from '../components/RankScoreEditor';
 import { ScorePicker } from '../components/ScorePicker';
 import { SongRow } from '../components/SongRow';
 import { ArtistRow } from '../components/ArtistRow';
@@ -51,6 +52,7 @@ export function ArtistPage() {
               {ranked ? 'Re-rank artist' : 'Rank artist'}
             </button>
           </div>
+          <RankScoreEditor kind="artists" id={artistId} />
           <ScorePicker kind="artists" id={artistId} />
         </div>
       </header>

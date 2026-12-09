@@ -10,7 +10,9 @@ import {
   type Bucket,
   applyResult,
   bucketList,
+  bucketForScore,
   bucketOf,
+  eloForScore,
   opponent,
   pickPair,
   picksLeft,
@@ -154,5 +156,47 @@ describe('keep ranking', () => {
   test('falls back to any pair when every bucket has one item', () => {
     const d = pickPair({ a: 1900, b: 1500 }, null);
     assert.deepEqual([d.a, d.b].sort(), ['a', 'b']);
+  });
+});
+
+describe('scores set by hand', () => {
+  test('every 0-10 score in tenths turns into an Elo that shows that score', () => {
+    for (let i = 0; i <= 100; i++) {
+      const s = i / 10;
+      assert.equal(score(eloForScore(s)), s.toFixed(1), `score ${s}`);
+      assert.equal(bucketOf(eloForScore(s)), bucketForScore(s), `bucket for ${s}`);
+    }
+  });
+
+  test('the top of a lower band stays in that band', () => {
+    assert.equal(bucketOf(eloForScore(6.6)), 'fine');
+    assert.equal(bucketOf(eloForScore(3.3)), 'no');
+    assert.equal(bucketOf(eloForScore(6.7)), 'loved');
+  });
+
+  test('out-of-range input is clamped and rounded to tenths', () => {
+    assert.equal(score(eloForScore(12)), '10.0');
+    assert.equal(score(eloForScore(-3)), '0.0');
+    assert.equal(score(eloForScore(7.26)), '7.3');
+  });
+
+  test('a hand-set score sorts among the others and later matchups still move it', () => {
+    let elo: Elo = { a: eloForScore(9), b: eloForScore(7), x: eloForScore(2) };
+    elo = { ...elo, x: eloForScore(8) };
+    assert.deepEqual(bucketList(elo, 'loved'), ['a', 'x', 'b']);
+    const before = elo.x;
+    elo = applyResult(elo, 'b', 'x').elo;
+    assert.ok(elo.x < before, 'losing lowers it');
+    elo = applyResult(elo, 'x', 'a').elo;
+    elo = applyResult(elo, 'x', 'a').elo;
+    assert.ok(elo.x > eloForScore(8) - 20 && bucketOf(elo.x) === 'loved');
+    assert.notEqual(score(elo.x), '8.0');
+  });
+
+  test('a hand-set 10 or 0 can still lose or win', () => {
+    const top = applyResult({ t: eloForScore(10), u: eloForScore(9) }, 'u', 't').elo;
+    assert.ok(top.t < eloForScore(10));
+    const bottom = applyResult({ z: eloForScore(0), y: eloForScore(1) }, 'z', 'y').elo;
+    assert.ok(bottom.z > eloForScore(0));
   });
 });

@@ -51,6 +51,30 @@ export function score(elo: number): string {
   return (b.lo + t * (b.hi - b.lo)).toFixed(1);
 }
 
+/** Lowest and highest score a user can type in by hand. */
+export const SCORE_MIN = 0;
+export const SCORE_MAX = 10;
+
+/** The bucket whose score range holds `s` (scores between ranges, e.g. 3.35, go to the higher one). */
+export function bucketForScore(s: number): Bucket {
+  return s > BANDS.fine.hi ? 'loved' : s > BANDS.no.hi ? 'fine' : 'no';
+}
+
+/**
+ * The Elo that displays as score `s` (to one decimal): the inverse of
+ * `score`. A hand-set score is stored as this ordinary Elo, so later
+ * matchups move it like any other rating, inside its new bucket.
+ */
+export function eloForScore(s: number): number {
+  const v = Math.round(Math.min(SCORE_MAX, Math.max(SCORE_MIN, s)) * 10) / 10;
+  const bucket = bucketForScore(v);
+  const b = BANDS[bucket];
+  const t = Math.min(1, Math.max(0, (v - b.lo) / (b.hi - b.lo)));
+  const elo = b.min + t * (b.max - b.min);
+  // The top of a lower band is where the next one starts: stay just under it.
+  return bucket === 'loved' ? elo : Math.min(elo, b.max - 0.01);
+}
+
 /** Ids in one bucket, best first. */
 export function bucketList(elo: Elo, bucket: Bucket, exclude?: string): string[] {
   return Object.keys(elo)

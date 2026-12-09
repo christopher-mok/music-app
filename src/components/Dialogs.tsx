@@ -25,6 +25,7 @@ import {
 import type { Kind, Modal } from '../types';
 import { ArtImage } from './Cover';
 import { Icon } from './Icon';
+import { RankScoreEditor } from './RankScoreEditor';
 import { ScorePicker } from './ScorePicker';
 import { SongRow } from './SongRow';
 
@@ -209,6 +210,9 @@ function SongMenu({ id }: { id: string }) {
           {id in songElo ? `Re-rank (score ${score(songElo[id])})` : 'Rank this song'}
         </button>
         <button onClick={() => openArtist(artist.id)}>Go to {artist.name}</button>
+      </div>
+      <div className="menu-section score-menu">
+        <RankScoreEditor kind="songs" id={id} />
       </div>
       <div className="menu-section score-menu">
         <ScorePicker kind="songs" id={id} />

@@ -457,6 +457,23 @@ input[type='range'] {
   margin-left: 4px;
 }
 
+/* The ranking score typed in by hand (RankScoreEditor). */
+.rank-score {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rank-score-input {
+  width: 96px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
 .card {
   border: 1px solid var(--line);
   transition: transform 0.1s ease-out, border-color 0.15s ease;
