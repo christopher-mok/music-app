@@ -1,5 +1,6 @@
 import { ArtistRow } from '../components/ArtistRow';
 import { SongRow } from '../components/SongRow';
+import { TasteSection } from '../components/TasteSection';
 import { artistOf, trackOf, USER } from '../data/catalog';
 import { order } from '../lib/util';
 import { showRatings, useCrate } from '../state/crate';
@@ -59,6 +60,8 @@ export function Profile() {
           </div>
         ))}
       </div>
+
+      <TasteSection />
 
       <div className="grid two-col">
         <section className="list">
