@@ -1,12 +1,14 @@
+import { useEffect } from 'react';
 import { Avatar, PlayCover } from '../components/Cover';
 import { SongRow } from '../components/SongRow';
+import { WhyPanel } from '../components/WhyPanel';
 import { artistOf, isPlayable, trackOf, USER, tracksByArtist } from '../data/catalog';
 import { score } from '../lib/elo';
 import { order, plural } from '../lib/util';
-import { go, openArtist, openRank, playTrack, useCrate } from '../state/crate';
+import { go, loadHomePick, openArtist, openRank, playTrack, useCrate } from '../state/crate';
 import { PlaylistCard } from './Playlists';
 
-/** The song to feature: something unranked by the user's highest-ranked artist that has one. */
+/** Used only when the recommender cannot be reached: something unranked by the user's highest-ranked artist that has one. */
 function pickFeature(unranked: string[], artistOrder: string[]): { id: string; why: string } | null {
   for (let i = 0; i < artistOrder.length; i++) {
     const id = unranked.find((t) => trackOf(t).artistId === artistOrder[i]);
@@ -17,10 +19,17 @@ function pickFeature(unranked: string[], artistOrder: string[]): { id: string; w
 }
 
 export function Home() {
-  const { songElo, artistElo, playlists, library, discover: seedArtists, ready, loadError } = useCrate();
+  const { songElo, artistElo, playlists, library, discover: seedArtists, ready, loadError, homePick, homePickBusy, homePickFailed } =
+    useCrate();
   const unranked = library.filter((id) => !(id in songElo));
   const artistOrder = order(artistElo);
-  const feature = pickFeature(unranked, artistOrder);
+  const fallback = homePickFailed ? pickFeature(unranked, artistOrder) : null;
+  const feature = homePick ? { id: homePick.id, why: homePick.reason } : fallback;
+
+  // Ask the recommender once the saved ratings are in; the pick then stays until "Another pick".
+  useEffect(() => {
+    if (ready && !homePick && !homePickFailed) void loadHomePick();
+  }, [ready, homePick, homePickFailed]);
   const discover = [...seedArtists.filter((id) => !(id in artistElo)), ...artistOrder.filter((id) => seedArtists.includes(id))];
 
   if (!ready) {
@@ -50,8 +59,8 @@ export function Home() {
           </button>
         </section>
 
-        {feature && (
-          <section className="panel lead">
+        {feature ? (
+          <section className="panel lead" aria-busy={homePickBusy}>
             <span className="eyebrow">Picked for you</span>
             <div className="feature">
               <PlayCover trackId={feature.id} size={76} radius={12} onPlay={() => playTrack(feature.id)} />
@@ -68,10 +77,23 @@ export function Home() {
                 Play
               </button>
               <button className="btn btn-outline" onClick={() => openRank('songs', feature.id)}>
-                Rank it
+                {feature.id in songElo ? 'Re-rank' : 'Rank it'}
               </button>
+              {!fallback && (
+                <button className="btn btn-outline" onClick={() => void loadHomePick()} disabled={homePickBusy}>
+                  {homePickBusy ? 'Picking…' : 'Another pick'}
+                </button>
+              )}
             </div>
+            {homePick?.why && !homePick.coldStart && <WhyPanel key={homePick.id} why={homePick.why} />}
           </section>
+        ) : (
+          !homePickFailed && (
+            <section className="panel lead" aria-busy="true">
+              <span className="eyebrow">Picked for you</span>
+              <p className="muted">Finding something for you…</p>
+            </section>
+          )
         )}
       </div>
 
