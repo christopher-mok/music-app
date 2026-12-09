@@ -80,3 +80,7 @@ dist/
 
 # Saved user data (ratings, playlists) from the API server
 /.data/
+
+# Playwright output
+/test-results/
+/playwright-report/
