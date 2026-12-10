@@ -119,7 +119,10 @@ export function SearchOverlay() {
       <button className="search-backdrop" onClick={closeSearch} aria-label="Close search" />
       <div className="scroll-pad search-results">
         <div className="container stack-24">
-          <p className="search-hint">{hint}</p>
+          {/* A status, so screen readers announce whether anything matched (WCAG 4.1.3). */}
+          <p className="search-hint" role="status">
+            {hint}
+          </p>
           {songs.length > 0 && (
             <section className="list">
               <h2 className="list-heading">Songs</h2>

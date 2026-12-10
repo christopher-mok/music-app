@@ -27,7 +27,10 @@ export function RankScoreEditor({ kind, id }: { kind: Kind; id: string }) {
       className="rank-score"
       onSubmit={(e) => {
         e.preventDefault();
-        if (changed) setRankScore(kind, id, value);
+        if (!changed) return;
+        setRankScore(kind, id, value);
+        // The submit button disables once the score is saved; keep focus here rather than losing it to <body>.
+        document.getElementById(inputId)?.focus();
       }}
     >
       <div className="score-picker-head">

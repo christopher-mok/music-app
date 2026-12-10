@@ -1,17 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, nav, open, test } from './helpers';
 
 /* Basic accessibility and keyboard checks. These do not replace a screen reader pass. */
 
 const PAGES = ['Home', 'Recommendations', 'Ratings', 'Playlists'] as const;
-
-async function open(page: Page) {
-  await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByText('Loading your crate…')).toHaveCount(0, { timeout: 15_000 });
-}
-
-const nav = (page: Page) => page.getByRole('navigation', { name: 'Main', exact: true });
 
 /** Serious and critical WCAG 2.x A and AA problems axe can find on its own. */
 async function axeProblems(page: Page) {

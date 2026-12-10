@@ -42,8 +42,16 @@ function Shell({ eyebrow, title, banner, children }: { eyebrow: string; title: s
     };
   }, []);
 
+  // Escape closes the dialog wherever focus is. Listening on the dialog alone missed it
+  // when focus fell to <body>, e.g. after the focused button became disabled.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeModal();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
-    <div className="modal" onKeyDown={(e) => e.key === 'Escape' && closeModal()}>
+    <div className="modal">
       <button className="modal-backdrop fade" onClick={() => closeModal()} aria-label="Close" />
       <div className="modal-panel pop" role="dialog" aria-modal="true" aria-label={title}>
         {banner}
