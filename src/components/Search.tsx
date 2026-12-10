@@ -73,9 +73,7 @@ export function TopBar() {
             <Icon name="people" />
           </button>
         </div>
-        <button className="profile-btn" onClick={() => go('profile')} aria-label="Your profile">
-          {USER.initial}
-        </button>
+        <button className="profile-btn" onClick={() => go('profile')} aria-label="Your profile" data-mark={USER.initial} />
       </div>
     </div>
   );

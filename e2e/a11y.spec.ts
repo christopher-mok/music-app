@@ -32,6 +32,56 @@ for (const name of PAGES) {
   });
 }
 
+test('Artist page has no serious axe violations', async ({ page }) => {
+  await open(page);
+  // The name button inside the first artist card or row opens that artist's page.
+  await page.locator('.artist-card-main button, .row-main.is-link button').first().click();
+  await expect(page.locator('h1.artist-name')).toBeVisible();
+  expect(await axeProblems(page)).toEqual([]);
+});
+
+test('each screen names the tab and moves focus to its heading (WCAG 2.4.2, 2.4.3)', async ({ page }) => {
+  await open(page);
+  await expect(page).toHaveTitle('Home · Crate');
+  // Loading the app does not move focus.
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  const screens = [
+    ['Recommendations', 'Recommendations · Crate', 'Recommendations'],
+    ['Ratings', 'Ratings · Crate', 'Your ratings'],
+    ['Playlists', 'Playlists · Crate', 'Playlists'],
+  ] as const;
+  for (const [button, title, heading] of screens) {
+    await nav(page).getByRole('button', { name: button }).click();
+    await expect(page).toHaveTitle(title);
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeFocused();
+  }
+
+  await page.getByRole('button', { name: 'Your profile' }).click();
+  await expect(page).toHaveTitle('Your profile · Crate');
+});
+
+test('no sideways scrolling at 320px wide (WCAG 1.4.10)', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await open(page);
+  const compact = page.getByRole('navigation', { name: 'Main, compact' });
+  // Home first (already open), then the tab bar's screens.
+  for (const name of ['Home', 'For you', 'Ratings', 'Playlists']) {
+    if (name !== 'Home') await compact.getByRole('button', { name }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    const { scroll, client } = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+    }));
+    expect(scroll, `${name} scrolls sideways`).toBeLessThanOrEqual(client);
+  }
+  // The search field keeps a usable width rather than being squeezed out.
+  const search = await page.getByRole('searchbox', { name: 'Search songs and artists' }).boundingBox();
+  expect(search!.width).toBeGreaterThanOrEqual(200);
+  const profile = await page.getByRole('button', { name: 'Your profile' }).boundingBox();
+  expect(profile!.x + profile!.width).toBeLessThanOrEqual(320);
+});
+
 test('main navigation works with the keyboard alone', async ({ page }) => {
   await open(page);
   // Tab until the Ratings nav button has focus, then press Enter.

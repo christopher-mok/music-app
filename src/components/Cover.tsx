@@ -84,9 +84,9 @@ export function Avatar({ artistId, size = 44, plays = false }: { artistId: strin
     <span
       className={`avatar${plays ? ' has-play' : ''}`}
       aria-hidden="true"
+      data-mark={mark(artist.name)}
       style={{ width: size, height: size, background: artist.color, fontSize: Math.round(size * 0.34) }}
     >
-      {mark(artist.name)}
       <ArtImage kind="artist" id={artistId} />
       {plays && <PlayBadge center />}
     </span>

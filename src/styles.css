@@ -83,6 +83,11 @@ button {
   border: 0;
 }
 
+/* Headings take focus only so screen readers announce a new screen; they are not controls. */
+h1[tabindex='-1']:focus {
+  outline: none;
+}
+
 button:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
@@ -764,6 +769,15 @@ input[type='range'] {
   width: 70%;
   height: 70%;
   border-radius: 50%;
+}
+
+/*
+ * Initials that stand in for a missing picture. Drawn from `data-mark` rather
+ * than written as text: they are a placeholder image, not a label, so they
+ * must not compete with the control's accessible name (WCAG 2.5.3).
+ */
+[data-mark]::before {
+  content: attr(data-mark);
 }
 
 .avatar {
@@ -1485,6 +1499,28 @@ button.row-main:focus-visible .play-badge,
 
   .volume {
     display: none;
+  }
+}
+
+/*
+ * Narrowest phones (and 400% zoom): the buttons alone fill the row, so the
+ * search field moves to a full-width row of its own (WCAG 1.4.10 Reflow).
+ */
+@media (max-width: 420px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  /* Too wide to share the first row, narrow enough to sit beside Cancel. */
+  .topbar-inner .search-input {
+    order: 1;
+    flex: 1 1 200px;
+    max-width: none;
+  }
+
+  .topbar-inner .search-input + .btn-link {
+    order: 2;
   }
 }
 

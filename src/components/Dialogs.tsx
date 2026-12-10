@@ -70,8 +70,7 @@ function DuelCard({ kind, id, other }: { kind: Kind; id: string; other: string }
   const title = labelOf(kind, id);
   return (
     <button className="duel-card card" onClick={() => vote(id, other)}>
-      <span className="duel-mark" aria-hidden="true" style={{ background: artist.color, borderRadius: isSong ? 10 : '50%' }}>
-        {mark(title)}
+      <span className="duel-mark" aria-hidden="true" data-mark={mark(title)} style={{ background: artist.color, borderRadius: isSong ? 10 : '50%' }}>
         <ArtImage kind={isSong ? 'track' : 'artist'} id={id} />
       </span>
       <span className="row-text">
